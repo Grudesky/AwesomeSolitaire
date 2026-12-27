@@ -139,8 +139,13 @@ async def t_hints_are_legal(b):
             await a.pg.click('#btn-hint'); await a.pg.wait_for_timeout(900)
             res = await a.ev("""(()=>{ const hl=[...document.querySelectorAll('.card.hint')].map(e=>+e.dataset.c); const sl=[...document.querySelectorAll('.slot.hint')].length; return {hl, sl}; })()""")
             n += 1
-            if not res['hl'] and not res['sl']: bad += 1
-        check('hint always highlights something on a live game', bad == 0, f'{bad}/{n} empty')
+            if not res['hl'] and not res['sl']:
+                title = await a.pg.locator('#dlg-title').text_content()
+                if await a.pg.is_visible('#dialog') and title in ['No winning path found', 'Hint unavailable']:
+                    await a.pg.click('#dlg-btns button >> nth=0')
+                else:
+                    bad += 1
+        check('hint highlights a move or explains why one is unavailable', bad == 0, f'{bad}/{n} empty')
 
 
 async def t_restart_and_daily(b):
