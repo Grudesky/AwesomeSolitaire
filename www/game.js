@@ -297,39 +297,85 @@ const Solver = (() => {
   let worker = null, seq = 0; const pending = {};
   const ops = K => ({
     winnable: ([mode, budget]) => { for (let n = 0; n < 400; n++) {
-      const d = K.seededDeck(crypto.getRandomValues(new Uint32Array(1))[0]); if (K.solveDeck(d, mode, budget)) return d; } return null; },
-    daily: ([date, mode, budget]) => K.dailyDeck(date, mode, budget),
+      const d = K.seededDeck(crypto.getRandomValues(new Uint32Array(1))[0]); if (K.solveDeck(d, mode, budget)) return { deck: d }; } return { deck: null }; },
+    daily: ([date, mode, budget]) => ({ result: K.dailyDeck(date, mode, budget) }),
     easy: ([mode]) => K.easyDeck(mode),
-    hint: ([g, budget]) => K.solve(g, budget, true) || null,
+    hint: ([g, budget]) => ({ path: K.solve(g, budget, true) || null }),
   });
   function get() {
     if (worker !== null) return worker;
     try {
       const src = `${KSolverFactory.toString()}\nconst K = KSolverFactory(self);\nconst ops = (${ops.toString()})(K);\n` +
-        `onmessage = e => { let r = null; try { r = ops[e.data.op](e.data.args); } catch (err) {} postMessage({ id: e.data.id, r }); };`;
+        `onmessage = e => { try { postMessage({ id: e.data.id, r: ops[e.data.op](e.data.args) }); } catch (err) { postMessage({ id: e.data.id, error: String(err) }); } };`;
       worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
-      worker.onmessage = e => { const f = pending[e.data.id]; delete pending[e.data.id]; f && f(e.data.r); };
-      worker.onerror = () => { worker = false; };
-    } catch (e) { worker = false; }
+      worker.onmessage = e => {
+        const f = pending[e.data.id]; delete pending[e.data.id];
+        if (e.data.error) console.error('Solver operation failed:', e.data.error);
+        if (f) f(e.data.error ? null : e.data.r);
+      };
+      worker.onerror = e => {
+        console.error('Solver worker failed:', e.message);
+        worker.terminate(); worker = null;
+        Object.keys(pending).forEach(id => { const f = pending[id]; delete pending[id]; f(null); });
+      };
+    } catch (e) { console.error('Could not start solver worker:', e); worker = false; }
     return worker;
   }
   function run(op, args) {
     return new Promise(res => {
       const w = get();
-      if (!w) { setTimeout(() => { let r = null; try { r = ops(window.KSolver)[op](args); } catch (e) {} res(r); }, 0); return; }
-      const id = ++seq; pending[id] = res; w.postMessage({ id, op, args });
+      if (!w) { setTimeout(() => {
+        try { res(ops(window.KSolver)[op](args)); }
+        catch (e) { console.error('Solver operation failed:', e); res(null); }
+      }, 0); return; }
+      const id = ++seq; pending[id] = res;
+      try { w.postMessage({ id, op, args }); }
+      catch (e) { delete pending[id]; console.error('Could not send solver request:', e); res(null); }
     });
   }
   return { run };
 })();
-const WIN_BUDGET = 60000, DAILY_BUDGET = 100000, HINT_BUDGET = 40000;
+const WIN_BUDGET = 60000, DAILY_BUDGET = 100000, HINT_BUDGET = WIN_BUDGET;
+// These normal and Baby Mode deals are verified for both draw modes in the regression tests.
+const recoveryDeals = {
+  winnable: [
+    [24,44,23,10,43,31,50,41,6,29,35,22,40,34,11,3,49,33,8,14,4,27,45,38,30,7,21,16,12,1,36,37,25,47,2,17,39,9,15,5,20,19,42,18,51,28,13,46,48,26,0,32],
+    [6,2,40,31,20,47,48,18,17,37,21,13,49,39,43,35,27,19,9,30,7,10,28,23,15,11,25,0,36,3,51,46,1,41,12,24,5,45,32,44,8,33,4,34,50,22,29,42,26,14,16,38],
+    [15,35,47,50,12,2,5,4,21,17,6,20,42,51,33,13,26,38,39,14,44,40,29,10,19,27,41,34,0,31,25,16,45,9,24,43,32,30,18,28,48,8,23,11,7,46,49,36,3,22,1,37],
+    [26,51,9,19,33,2,36,21,12,18,50,45,38,28,24,5,6,41,1,35,47,46,0,39,8,13,37,7,22,10,14,31,30,25,17,40,44,20,34,42,15,32,29,27,43,3,23,49,4,11,16,48],
+  ],
+  easy: [
+    [13,33,34,44,18,27,25,17,0,22,15,8,51,24,37,42,23,40,2,31,20,6,43,32,4,35,30,19,26,38,12,14,41,21,47,49,29,1,36,46,50,10,9,39,11,7,45,48,3,16,5,28],
+    [29,11,8,32,46,34,4,18,17,45,37,35,38,30,0,3,21,1,26,13,14,27,31,15,48,39,7,40,20,5,12,28,36,33,9,2,47,23,10,50,49,16,25,6,42,19,44,22,43,41,51,24],
+    [34,38,26,32,51,31,19,17,11,18,50,42,33,9,1,5,36,46,41,25,47,43,35,40,14,2,10,44,4,48,39,23,3,20,24,22,27,0,37,8,7,16,13,21,6,30,45,28,29,15,49,12],
+    [30,13,23,0,28,41,18,48,35,12,42,2,16,9,24,36,19,10,38,4,14,47,33,44,7,51,32,5,43,45,46,20,39,37,3,25,29,26,8,15,40,31,22,49,21,27,17,6,1,34,50,11],
+  ],
+};
+function recoveryDeal(kind, random = Math.random) {
+  const decks = recoveryDeals[kind], deck = decks[Math.floor(random() * decks.length)];
+  const red = random() < .5 ? [0, 1] : [1, 0], black = random() < .5 ? [2, 3] : [3, 2];
+  const suits = random() < .5 ? red.concat(black) : black.concat(red);
+  return deck.map(c => suits[(c / 13) | 0] * 13 + c % 13);
+}
 // the next deal is worked out in the background so New Game is instant; kind = 'winnable' or 'easy' (Baby Mode)
-const prefetch = {};
-function prefetchDeal(kind, mode) { const k = kind + mode; if (!prefetch[k]) prefetch[k] = Solver.run(kind, kind === 'easy' ? [mode] : [mode, WIN_BUDGET]); }
+const prefetch = {}, suspendPrefetch = {};
+function prefetchDeal(kind, mode) { const k = kind + mode; if (!prefetch[k] && !suspendPrefetch[k]) prefetch[k] = Solver.run(kind, kind === 'easy' ? [mode] : [mode, WIN_BUDGET]); }
 async function takeDeal(kind, mode) {
+  const k = kind + mode;
+  delete suspendPrefetch[k];
   prefetchDeal(kind, mode);
-  const k = kind + mode, d = await prefetch[k]; prefetch[k] = null; prefetchDeal(kind, mode);   // have the next one ready
-  return d;
+  let result = await prefetch[k]; prefetch[k] = null;
+  if (kind === 'winnable') {
+    if (result && !result.deck) result = await Solver.run('winnable', [mode, WIN_BUDGET]);
+    result = result && result.deck;
+  }
+  if (!result) {
+    suspendPrefetch[k] = true;
+    console.warn('Could not generate a solved deal; using a preverified recovery deal:', kind);
+    return recoveryDeal(kind);
+  }
+  prefetchDeal(kind, mode);   // have the next one ready
+  return result;
 }
 const prefetchWinnable = mode => prefetchDeal(settings.baby ? 'easy' : 'winnable', mode);
 const wantsSolvedDeal = () => settings.baby || settings.winnable;
@@ -337,9 +383,18 @@ const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${Stri
 async function dailyDeck(date, mode) {
   const key = `daily.${date}.d${mode}`, cached = LS.get(key, null);
   if (cached) return cached;
-  const r = await Solver.run('daily', [date, mode, DAILY_BUDGET]);
-  if (r) LS.set(key, r.deck);
-  return r && r.deck;
+  let response = await Solver.run('daily', [date, mode, DAILY_BUDGET]);
+  if (!response) response = await Solver.run('daily', [date, mode, DAILY_BUDGET]);
+  if (!response) return null;
+  let deck = response.result && response.result.deck;
+  if (!deck) {
+    let n = 0;
+    const random = () => window.KSolver.hashStr(`recovery-${n++}-${date}-d${mode}`) / 4294967296;
+    deck = recoveryDeal('winnable', random);
+    console.warn('Daily search exhausted; using a deterministic preverified recovery deal:', date, mode);
+  }
+  LS.set(key, deck);
+  return deck;
 }
 let dealPending = false;
 // kind: 'new' (random, or proven-winnable if that setting is on), 'restart' (same shuffle), 'daily'
@@ -357,27 +412,36 @@ function easyDeck(mode) {
 }
 async function newGame(kind) {
   if (dealPending) return; dealPending = true;
-  let deck = null, daily = null, mode = settings.mode, debug = false;
+  let deck = null, daily = null, mode = settings.mode, debug = false, verified = false, required = false;
   const slow = setTimeout(() => callout('Shuffling…'), 450);
   try {
-    if (kind === 'restart' && S && S.deck) { deck = S.deck.slice(); daily = S.daily || null; mode = S.mode; }
-    else if (kind === 'daily') { daily = todayStr(); deck = await dailyDeck(daily, mode); if (!deck) daily = null; }
-    else if (settings.debugWin) { deck = easyDeck(mode); debug = true; settings.debugWin = false; saveSettings(); renderSettings(); }
-    else if (settings.baby) deck = await takeDeal('easy', mode);        // Baby Mode: easy deals (stays on until turned off)
-    else if (settings.winnable) deck = await takeDeal('winnable', mode);
+    if (kind === 'restart') {
+      required = true;
+      if (S && S.deck) { deck = S.deck.slice(); daily = S.daily || null; mode = S.mode; verified = !!S.verified; }
+    }
+    else if (kind === 'daily') { required = true; daily = todayStr(); deck = await dailyDeck(daily, mode); verified = !!deck; }
+    else if (settings.debugWin) { deck = easyDeck(mode); debug = true; verified = true; settings.debugWin = false; saveSettings(); renderSettings(); }
+    else if (settings.baby) { required = true; deck = await takeDeal('easy', mode); verified = !!deck; }
+    else if (settings.winnable) { required = true; deck = await takeDeal('winnable', mode); verified = !!deck; }
   } finally { clearTimeout(slow); dealPending = false; }
-  deal(deck, daily, mode);
+  if (required && !deck) {
+    dialog('Unable to deal', 'Could not generate the requested deal. Your current game has not changed. Please try again.',
+      [{ img: 'ok-button', ok: true, tap: closeDialog }]);
+    return false;
+  }
+  deal(deck, daily, mode, verified);
   if (debug) { S.debug = true; save(); updateDailyTag(); }
   // the mode was switched again while we were shuffling: deal once more in the mode that's now chosen
   if (kind === 'new' && !S.started && S.mode !== settings.mode) newGame('new');
+  return true;
 }
 
-function deal(deckIn, daily, mode) {
+function deal(deckIn, daily, mode, verified) {
   stopFx();
   const deck = deckIn ? deckIn.slice() : newDeck();
   S = { stock: [], waste: [], found: [[], [], [], []], tab: [[], [], [], [], [], [], []], up: Array(52).fill(false),
         fan: 0, moves: 0, time: 0, score: 0, run: 0, runsHit: 0, mult: 1, x2Runs: 0, earned: {}, seed: Math.floor(Math.random() * 1e9),
-        mode: mode || settings.mode, started: false, won: false, deck: deck.slice(), daily: daily || null };
+        mode: mode || settings.mode, started: false, won: false, deck: deck.slice(), daily: daily || null, verified: !!verified };
   for (let i = 0; i < 7; i++) for (let j = i; j < 7; j++) S.tab[j].push(deck.pop());
   for (let i = 0; i < 7; i++) S.up[S.tab[i][S.tab[i].length - 1]] = true;
   S.stock = deck;
@@ -905,7 +969,7 @@ function flipCard(face, pos, rot) {
   };
 }
 let dealBusyUntil = 0;
-const dealing = () => performance.now() < dealBusyUntil;
+const dealing = () => dealPending || performance.now() < dealBusyUntil;
 // the original's waste pile looks hand-tossed: every card sits a few degrees off, differently each game
 const wasteTilt = c => ((((c + 1) * 2654435761 + (S.seed || 0)) >>> 0) % 1000 / 1000 - .5) * 9;
 
@@ -1046,20 +1110,65 @@ function nudge(cards) {
 }
 
 // ---------- hint ----------
-// Asks the solver for the next move on a winning line; falls back to simple heuristics if it can't prove one.
-let hinting = false;
+let hinting = false, hintPlan = null;
+const hintLayoutKey = g => JSON.stringify([g.tab, g.waste, g.stock, g.found, g.up, g.mode]);
+function hintNextLayout(h) {
+  const g = { tab: S.tab.map(t => t.slice()), waste: S.waste.slice(), stock: S.stock.slice(),
+              found: S.found.map(f => f.slice()), up: S.up.slice(), mode: S.mode };
+  if (h.stock) {
+    if (g.stock.length) {
+      for (let n = Math.min(g.mode, g.stock.length); n > 0; n--) { const c = g.stock.pop(); g.up[c] = true; g.waste.push(c); }
+    } else {
+      while (g.waste.length) { const c = g.waste.pop(); g.up[c] = false; g.stock.push(c); }
+    }
+  } else {
+    const src = locate(h.cards[0]);
+    const cards = src.pile === 'tab' ? g.tab[src.i].splice(src.j) : [g.waste.pop()];
+    if (h.found != null) g.found[h.found].push(...cards); else g.tab[h.col].push(...cards);
+    for (const t of g.tab) if (t.length && !g.up[top(t)]) g.up[top(t)] = true;
+  }
+  return hintLayoutKey(g);
+}
 async function showHint() {
   if (!S || S.won || finishing || dealing() || hinting || drag) return;
   hinting = true;
-  const layoutKey = () => JSON.stringify([S.tab, S.waste, S.stock, S.found, S.up]);   // cards only (the clock ticks)
-  const asked = layoutKey();
+  const asked = hintLayoutKey(S);
   const g = { tab: S.tab.map(t => t.slice()), down: S.tab.map(t => t.filter(c => !S.up[c]).length), stock: S.stock.slice(),
               waste: S.waste.slice(), found: S.found.map(f => f.length), mode: S.mode };
-  const path = await Solver.run('hint', [g, HINT_BUDGET]);
+  let path, failed = false;
+  if (hintPlan && hintPlan.key === asked) path = hintPlan.path;
+  else if (hintPlan && hintPlan.next === asked) path = hintPlan.path.slice(hintPlan.stock ? 0 : 1);
+  else {
+    const result = await Solver.run('hint', [g, HINT_BUDGET]);
+    failed = !result;
+    path = result && result.path;
+  }
   hinting = false;
-  if (layoutKey() !== asked || current !== 'game') return;          // the player moved (or left) while we were thinking
-  const h = (path && path.length && hintFromOp(path[0], g)) || heuristicHint();
-  if (!h) { callout('No moves left'); buzz('invalid'); return; }
+  if (!S || hintLayoutKey(S) !== asked || current !== 'game') return;
+  let h = path && path.length ? hintFromOp(path[0], g) : null;
+  if (h) hintPlan = { key: asked, next: hintNextLayout(h), path, stock: !!h.stock };
+  else {
+    hintPlan = null;
+    const steps = solvePlan();
+    if (steps && steps.length) {
+      const step = steps[0];
+      h = step[0] === 'draw' ? { stock: true } :
+        { cards: [step[0] === 'tab' ? top(S.tab[step[1]]) : top(S.waste)], found: step[2] };
+    }
+  }
+  if (!h) {
+    if (failed) {
+      dialog('Hint unavailable', 'The solver could not run. Please try again.',
+        [{ img: 'ok-button', ok: true, tap: closeDialog }]);
+      buzz('invalid'); return;
+    }
+    const recovery = undoStack.length ? 'Try Undo or Restart Deal.' : 'Try Restart Deal.';
+    const message = S.verified
+      ? `This deal was verified when dealt, but no winning path was found from this position. ${recovery}`
+      : `No winning path was found from this position. It may still be solvable. ${recovery}`;
+    dialog('No winning path found', message, [{ img: 'ok-button', ok: true, tap: closeDialog }]);
+    buzz('invalid'); return;
+  }
   flashHint(h);
 }
 function hintFromOp(u, g) {
@@ -1069,18 +1178,6 @@ function hintFromOp(u, g) {
   const T = g.waste.concat(g.stock.slice().reverse()), c = T[u[1] - 1];
   if (S.waste.length && top(S.waste) === c) return u[0] === 'wf' ? { cards: [c], found: (c / 13) | 0 } : { cards: [c], col: u[3] };
   return { stock: true };
-}
-function heuristicHint() {
-  const srcs = [];
-  if (S.waste.length) srcs.push({ pile: 'waste', i: 0 });
-  S.tab.forEach((t, i) => { const j = t.findIndex(c => S.up[c]); if (j >= 0) { srcs.push({ pile: 'tab', i, j }); if (t.length - 1 > j) srcs.push({ pile: 'tab', i, j: t.length - 1 }); } });
-  for (const src of srcs) { const c = cardsAt(src); if (c.length === 1) for (let f = 0; f < 4; f++) if (canFound(c[0], f)) return { cards: c, found: f }; }
-  for (const src of srcs) {
-    if (src.pile === 'tab' && src.j === 0 && rankOf(S.tab[src.i][0]) === 13) continue;   // king already at the bottom
-    const t = autoTarget(src); if (t && t.pile === 'tab') return { cards: cardsAt(src), col: t.i };
-  }
-  if (S.stock.length || S.waste.length) return { stock: true };
-  return null;
 }
 function flashHint(h) {
   const glow = el => { el.classList.remove('hint'); void el.offsetWidth; el.classList.add('hint'); setTimeout(() => el.classList.remove('hint'), 1100); };
@@ -1198,8 +1295,8 @@ function restoreBackup(d) {
 // ---------- wiring ----------
 function wire() {
   wireImgBtn($('#mi-play'), () => {
-    const fresh = !S || S.won || (!S.started && S.mode !== settings.mode);
-    show('game', true, () => { if (fresh) newGame('new'); checkAutoFinish(); });
+    const fresh = !S || S.won || (!S.started && (S.mode !== settings.mode || (wantsSolvedDeal() && !S.verified)));
+    show('game', true, () => { if (fresh) newGame('new'); if (S) checkAutoFinish(); });
   });
   wireImgBtn($('#mi-settings'), () => show('settings', true));
   wireImgBtn($('#mi-stats'), () => show('stats', true));
@@ -1239,7 +1336,13 @@ function wire() {
   $('#btn-deal').addEventListener('click', () => {
     if (finishing || dealing()) return;
     const inProgress = S && S.started && !S.won;
-    const go = kind => () => { closeDialog(); if (inProgress && !S.debug) { stats[S.mode].streak = 0; LS.set('stats', stats); } newGame(kind); };
+    const previous = S;
+    const go = kind => async () => {
+      closeDialog();
+      if (await newGame(kind) && inProgress && !previous.debug) {
+        stats[previous.mode].streak = 0; LS.set('stats', stats);
+      }
+    };
     const btns = [{ img: 'newgame', wide: true, tap: go('new') }];
     if (S && S.deck && S.started) btns.push({ text: 'Restart Deal', tap: go('restart') });
     btns.push({ text: S && S.daily === todayStr() ? 'Daily Deal ✓' : 'Daily Deal', tap: go('daily') });
@@ -1342,7 +1445,8 @@ wire();
 renderHelp();
 applyTheme();
 S = LS.get('game', null);
-if (!S || !S.tab) deal(); else { setMult(S.mult || 1); updateHud(true); }
+if (!S || !S.tab) { S = null; if (!wantsSolvedDeal()) deal(); }
+else { setMult(S.mult || 1); updateHud(true); }
 updateDailyTag();
 sizeUp();
 startTimer();
@@ -1354,5 +1458,5 @@ if (wantsSolvedDeal()) prefetchWinnable(settings.mode);
 // test hook for the automated test suite; only present when the page is opened with #test
 if (location.hash === '#test') window.__T = { get S() { return S; }, get positions() { return positions; }, get undoLen() { return undoStack.length; },
   get finishing() { return finishing; }, get current() { return current; }, get winActive() { return winActive; }, get U() { return U; }, get stats() { return stats; }, get turning() { return turning; },
-  settings, Custom, setCustom, openCropper, finishCrop, Crop, autoTarget, cardsAt, legal, doMove, tapStock, undo, newGame, deal, dealing, layoutGeo, solvePlan, heuristicHint, show };
+  settings, Custom, setCustom, openCropper, finishCrop, Crop, autoTarget, cardsAt, legal, doMove, tapStock, undo, newGame, deal, dealing, layoutGeo, solvePlan, showHint, show };
 })();
