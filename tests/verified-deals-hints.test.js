@@ -12,6 +12,47 @@ function section(start, end) {
   return source.slice(first, last);
 }
 
+function recoveryHarness(responses) {
+  const calls = [], warnings = [];
+  const math = Object.create(Math);
+  const cache = new Map();
+  const context = {
+    Math: math, WIN_BUDGET: 60000, DAILY_BUDGET: 100000,
+    window: { KSolver: solver },
+    LS: { get: (key, fallback) => cache.has(key) ? cache.get(key) : fallback, set: (key, value) => cache.set(key, value) },
+    Solver: { run: async (...args) => { calls.push(args); return responses.shift() ?? null; } },
+    console: { warn: (...args) => warnings.push(args) },
+  };
+  vm.runInNewContext(
+    section('const recoveryDeals = {', '\nlet dealPending = false;') +
+      '\nglobalThis.api = { recoveryDeal, takeDeal, prefetchDeal, dailyDeck };',
+    context
+  );
+  return { context, math, calls, warnings };
+}
+
+test('an exhausted search retries and uses the next verified result without an alert', async () => {
+  const deck = [1, 2, 3];
+  const { context, calls, warnings } = recoveryHarness([{ deck: null }, { deck }]);
+  assert.equal(await context.api.takeDeal('winnable', 3), deck);
+  assert.equal(calls.length, 3);
+  assert.equal(warnings.length, 0);
+});
+
+test('exhausted or failed solver requests recover with a verified deal', async () => {
+  for (const [kind, responses, expectedCalls] of [
+    ['winnable', [{ deck: null }, { deck: null }], 2], ['winnable', [null], 1], ['easy', [null], 1],
+  ]) {
+    const { context, calls, warnings } = recoveryHarness(responses);
+    const deck = await context.api.takeDeal(kind, 3);
+    assert.equal(calls.length, expectedCalls);
+    assert.equal(warnings.length, 1);
+    assert.equal(new Set(deck).size, 52);
+    assert.ok(solver.solveDeck(deck, 3, 60000));
+    if (kind === 'easy') assert.ok(solver.blindWin(deck, 3));
+  }
+});
+
 function dealHarness(settings, result = null) {
   const previous = { deck: [8, 9], mode: 3, started: true };
   const calls = { deals: [], dialogs: [] };
@@ -31,6 +72,49 @@ function dealHarness(settings, result = null) {
   vm.runInNewContext(section('async function newGame(kind)', '\nfunction deal(deckIn'), context);
   return { context, calls, previous };
 }
+
+test('a solver failure deals a verified recovery hand without showing an error', async () => {
+  const game = dealHarness({ winnable: true }), recovery = recoveryHarness([null]);
+  game.context.takeDeal = recovery.context.api.takeDeal;
+  assert.equal(await game.context.newGame('new'), true);
+  assert.equal(game.calls.dialogs.length, 0);
+  assert.equal(game.calls.deals[0].verified, true);
+  assert.ok(solver.solveDeck(game.calls.deals[0].deck, 3, 60000));
+});
+
+test('recovery pauses background prefetch until another deal is requested', async () => {
+  const deck = [1, 2, 3], responses = [null, { deck }];
+  const { context, calls } = recoveryHarness(responses);
+  await context.api.takeDeal('winnable', 3);
+  context.api.prefetchDeal('winnable', 3);
+  assert.equal(calls.length, 1);
+  assert.equal(await context.api.takeDeal('winnable', 3), deck);
+  assert.equal(calls.length, 3);
+});
+
+test('daily solver errors are retried and a successful daily deal is cached', async () => {
+  const deck = [1, 2, 3], { context, calls } = recoveryHarness([null, { result: { deck } }]);
+  assert.equal(await context.api.dailyDeck('2026-12-27', 3), deck);
+  assert.equal(await context.api.dailyDeck('2026-12-27', 3), deck);
+  assert.equal(calls.length, 2);
+});
+
+test('an exhausted daily search uses the same verified recovery deal across devices', async () => {
+  for (const mode of [1, 3]) {
+    const first = recoveryHarness([{ result: null }]), second = recoveryHarness([{ result: null }]);
+    const a = await first.context.api.dailyDeck('2026-12-27', mode);
+    const b = await second.context.api.dailyDeck('2026-12-27', mode);
+    assert.equal(JSON.stringify(a), JSON.stringify(b));
+    assert.ok(solver.solveDeck(a, mode, 60000));
+    assert.equal(first.warnings.length, 1);
+  }
+});
+
+test('persistent daily solver errors are not mistaken for an exhausted search', async () => {
+  const { context, calls } = recoveryHarness([null, null]);
+  assert.equal(await context.api.dailyDeck('2026-12-27', 3), null);
+  assert.equal(calls.length, 2);
+});
 
 test('failed verified, baby and daily deals preserve the current game', async () => {
   for (const [kind, settings] of [
@@ -78,10 +162,15 @@ test('a worker error resolves every pending request', async () => {
   };
   vm.runInNewContext(section('const Solver = (() => {', '\nconst WIN_BUDGET') + '\nglobalThis.solver = Solver;', context);
   const first = context.solver.run('winnable', [3, 10]), second = context.solver.run('hint', [{}, 10]);
+  const failedWorker = worker;
   worker.onerror({ message: 'worker failed' });
   assert.equal(await first, null);
   assert.equal(await second, null);
   assert.equal(errors.length, 1);
+  const retried = context.solver.run('winnable', [3, 10]);
+  assert.notEqual(worker, failedWorker);
+  worker.onmessage({ data: { id: 3, r: { deck: [1, 2, 3] } } });
+  assert.equal((await retried).deck.length, 3);
 });
 
 test('startup does not create a random deal when a solved deal is required', () => {
@@ -228,3 +317,61 @@ for (const mode of [1, 3]) {
     }
   });
 }
+
+test('every recovery deal and suit variation wins through the game rules in both modes', async () => {
+  const { context, math } = recoveryHarness([]);
+  for (const kind of ['winnable', 'easy']) {
+    for (let index = 0; index < 4; index++) {
+      for (const red of [.1, .9]) for (const black of [.1, .9]) for (const colors of [.1, .9]) {
+        const values = [(index + .1) / 4, red, black, colors];
+        math.random = () => values.shift();
+        const deck = context.api.recoveryDeal(kind);
+        assert.equal(deck.length, 52);
+        assert.equal(new Set(deck).size, 52);
+        for (const mode of [1, 3]) {
+          assert.ok(solver.solveDeck(deck, mode, 60000), `${kind} deal ${index}, draw ${mode}`);
+          if (kind === 'easy') assert.ok(solver.blindWin(deck, mode), `Baby Mode deal ${index}, draw ${mode}`);
+          const layout = solver.layout(deck), game = state();
+          game.mode = mode; game.tab = layout.tab; game.stock = layout.stock;
+          game.up.fill(false); game.tab.forEach(t => { game.up[t[t.length - 1]] = true; });
+          game.fan = 0; game.moves = 0;
+          const play = {
+            S: game, undoStack: [], finishing: false, drag: null, current: 'game',
+            HINT_BUDGET: 60000, dealing: () => false,
+            Solver: { run: async (_op, [g, budget]) => ({ path: solver.solve(g, budget, true) || null }) },
+            flashHint: h => { play.hint = h; },
+            dialog: (title, message) => { play.failure = `${title}: ${message}`; },
+            save: () => {}, updateHud: () => {}, render: () => {}, scoreMove: () => {},
+            markStarted: () => {}, sfx: () => {}, buzz: () => {}, afterMove: () => {},
+            callout: () => {}, flipGlint: () => {}, setTimeout: () => {}, closeDialog: () => {},
+          };
+          play.snap = () => JSON.stringify(play.S);
+          vm.runInNewContext(
+            section('const SUITS =', '// flavors:') +
+              section('// ---------- rules ----------', 'function autoTarget(') +
+              section('function solvePlan()', 'let plan = null') +
+              section('function locate(c)', 'let drag = null') +
+              hintSource + '\nglobalThis.api = { legal, doMove, tapStock, locate, showHint };', play
+          );
+          const seen = new Set();
+          for (let steps = 0; game.found.reduce((n, f) => n + f.length, 0) < 52; steps++) {
+            assert.ok(steps < 3000, 'Hints did not lead to a win');
+            const key = JSON.stringify([game.tab, game.stock, game.waste, game.found, game.up]);
+            assert.ok(!seen.has(key), 'Hints returned to an earlier board');
+            seen.add(key); play.hint = null;
+            await play.api.showHint();
+            assert.ok(play.hint, play.failure || 'No hint');
+            if (play.hint.stock) play.api.tapStock();
+            else {
+              const src = play.api.locate(play.hint.cards[0]);
+              const dst = play.hint.found != null
+                ? { pile: 'found', i: play.hint.found } : { pile: 'tab', i: play.hint.col };
+              assert.ok(play.api.legal(src, dst), 'Hint suggested an illegal move');
+              play.api.doMove(src, dst);
+            }
+          }
+        }
+      }
+    }
+  }
+});

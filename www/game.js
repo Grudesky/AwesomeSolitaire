@@ -297,8 +297,8 @@ const Solver = (() => {
   let worker = null, seq = 0; const pending = {};
   const ops = K => ({
     winnable: ([mode, budget]) => { for (let n = 0; n < 400; n++) {
-      const d = K.seededDeck(crypto.getRandomValues(new Uint32Array(1))[0]); if (K.solveDeck(d, mode, budget)) return d; } return null; },
-    daily: ([date, mode, budget]) => K.dailyDeck(date, mode, budget),
+      const d = K.seededDeck(crypto.getRandomValues(new Uint32Array(1))[0]); if (K.solveDeck(d, mode, budget)) return { deck: d }; } return { deck: null }; },
+    daily: ([date, mode, budget]) => ({ result: K.dailyDeck(date, mode, budget) }),
     easy: ([mode]) => K.easyDeck(mode),
     hint: ([g, budget]) => ({ path: K.solve(g, budget, true) || null }),
   });
@@ -315,7 +315,7 @@ const Solver = (() => {
       };
       worker.onerror = e => {
         console.error('Solver worker failed:', e.message);
-        worker.terminate(); worker = false;
+        worker.terminate(); worker = null;
         Object.keys(pending).forEach(id => { const f = pending[id]; delete pending[id]; f(null); });
       };
     } catch (e) { console.error('Could not start solver worker:', e); worker = false; }
@@ -336,14 +336,46 @@ const Solver = (() => {
   return { run };
 })();
 const WIN_BUDGET = 60000, DAILY_BUDGET = 100000, HINT_BUDGET = WIN_BUDGET;
+// These normal and Baby Mode deals are verified for both draw modes in the regression tests.
+const recoveryDeals = {
+  winnable: [
+    [24,44,23,10,43,31,50,41,6,29,35,22,40,34,11,3,49,33,8,14,4,27,45,38,30,7,21,16,12,1,36,37,25,47,2,17,39,9,15,5,20,19,42,18,51,28,13,46,48,26,0,32],
+    [6,2,40,31,20,47,48,18,17,37,21,13,49,39,43,35,27,19,9,30,7,10,28,23,15,11,25,0,36,3,51,46,1,41,12,24,5,45,32,44,8,33,4,34,50,22,29,42,26,14,16,38],
+    [15,35,47,50,12,2,5,4,21,17,6,20,42,51,33,13,26,38,39,14,44,40,29,10,19,27,41,34,0,31,25,16,45,9,24,43,32,30,18,28,48,8,23,11,7,46,49,36,3,22,1,37],
+    [26,51,9,19,33,2,36,21,12,18,50,45,38,28,24,5,6,41,1,35,47,46,0,39,8,13,37,7,22,10,14,31,30,25,17,40,44,20,34,42,15,32,29,27,43,3,23,49,4,11,16,48],
+  ],
+  easy: [
+    [13,33,34,44,18,27,25,17,0,22,15,8,51,24,37,42,23,40,2,31,20,6,43,32,4,35,30,19,26,38,12,14,41,21,47,49,29,1,36,46,50,10,9,39,11,7,45,48,3,16,5,28],
+    [29,11,8,32,46,34,4,18,17,45,37,35,38,30,0,3,21,1,26,13,14,27,31,15,48,39,7,40,20,5,12,28,36,33,9,2,47,23,10,50,49,16,25,6,42,19,44,22,43,41,51,24],
+    [34,38,26,32,51,31,19,17,11,18,50,42,33,9,1,5,36,46,41,25,47,43,35,40,14,2,10,44,4,48,39,23,3,20,24,22,27,0,37,8,7,16,13,21,6,30,45,28,29,15,49,12],
+    [30,13,23,0,28,41,18,48,35,12,42,2,16,9,24,36,19,10,38,4,14,47,33,44,7,51,32,5,43,45,46,20,39,37,3,25,29,26,8,15,40,31,22,49,21,27,17,6,1,34,50,11],
+  ],
+};
+function recoveryDeal(kind, random = Math.random) {
+  const decks = recoveryDeals[kind], deck = decks[Math.floor(random() * decks.length)];
+  const red = random() < .5 ? [0, 1] : [1, 0], black = random() < .5 ? [2, 3] : [3, 2];
+  const suits = random() < .5 ? red.concat(black) : black.concat(red);
+  return deck.map(c => suits[(c / 13) | 0] * 13 + c % 13);
+}
 // the next deal is worked out in the background so New Game is instant; kind = 'winnable' or 'easy' (Baby Mode)
-const prefetch = {};
-function prefetchDeal(kind, mode) { const k = kind + mode; if (!prefetch[k]) prefetch[k] = Solver.run(kind, kind === 'easy' ? [mode] : [mode, WIN_BUDGET]); }
+const prefetch = {}, suspendPrefetch = {};
+function prefetchDeal(kind, mode) { const k = kind + mode; if (!prefetch[k] && !suspendPrefetch[k]) prefetch[k] = Solver.run(kind, kind === 'easy' ? [mode] : [mode, WIN_BUDGET]); }
 async function takeDeal(kind, mode) {
+  const k = kind + mode;
+  delete suspendPrefetch[k];
   prefetchDeal(kind, mode);
-  const k = kind + mode, d = await prefetch[k]; prefetch[k] = null;
-  if (d) prefetchDeal(kind, mode);   // have the next one ready
-  return d;
+  let result = await prefetch[k]; prefetch[k] = null;
+  if (kind === 'winnable') {
+    if (result && !result.deck) result = await Solver.run('winnable', [mode, WIN_BUDGET]);
+    result = result && result.deck;
+  }
+  if (!result) {
+    suspendPrefetch[k] = true;
+    console.warn('Could not generate a solved deal; using a preverified recovery deal:', kind);
+    return recoveryDeal(kind);
+  }
+  prefetchDeal(kind, mode);   // have the next one ready
+  return result;
 }
 const prefetchWinnable = mode => prefetchDeal(settings.baby ? 'easy' : 'winnable', mode);
 const wantsSolvedDeal = () => settings.baby || settings.winnable;
@@ -351,9 +383,18 @@ const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${Stri
 async function dailyDeck(date, mode) {
   const key = `daily.${date}.d${mode}`, cached = LS.get(key, null);
   if (cached) return cached;
-  const r = await Solver.run('daily', [date, mode, DAILY_BUDGET]);
-  if (r) LS.set(key, r.deck);
-  return r && r.deck;
+  let response = await Solver.run('daily', [date, mode, DAILY_BUDGET]);
+  if (!response) response = await Solver.run('daily', [date, mode, DAILY_BUDGET]);
+  if (!response) return null;
+  let deck = response.result && response.result.deck;
+  if (!deck) {
+    let n = 0;
+    const random = () => window.KSolver.hashStr(`recovery-${n++}-${date}-d${mode}`) / 4294967296;
+    deck = recoveryDeal('winnable', random);
+    console.warn('Daily search exhausted; using a deterministic preverified recovery deal:', date, mode);
+  }
+  LS.set(key, deck);
+  return deck;
 }
 let dealPending = false;
 // kind: 'new' (random, or proven-winnable if that setting is on), 'restart' (same shuffle), 'daily'

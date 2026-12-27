@@ -45,7 +45,7 @@ A personal rebuild of **Awesome Solitaire** by Wolter Group (iPhone/iPod touch, 
 - Per-mode stats: win rate, streaks, fastest win, fewest moves, best score
 - Saves your game if Android closes the app; the back button returns to the menu
 
-Winnable deals are verified from their initial layout; later moves can leave a position without a known winning path. Hints follow a verified path when one is found. If the solver cannot find one, the app says so rather than suggesting a move that may loop. Failed attempts to create a winnable, Baby Mode or daily deal leave the current game intact.
+Winnable deals are verified from their initial layout; later moves can leave a position without a known winning path. Hints follow a verified path when one is found. If the solver cannot find one, the app says so rather than suggesting a move that may loop. An exhausted winnable-deal search is retried automatically; if that or the solver fails, a preverified recovery deal is used without interrupting play. Recovery deals have limited variety. An exhausted daily search uses a deterministic preverified recovery deal; persistent daily solver errors are reported rather than risking different daily deals on different devices.
 
 ## Android versions
 
