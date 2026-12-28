@@ -149,10 +149,12 @@ function KSolverFactory(root) {
     return false;
   }
 
-  function solveDeck(deck, mode, budget, wantPath) {
+  // the position at the start of a deal, as solve(), blindPath() and nextMove() take it
+  function start(deck, mode) {
     const { tab, stock } = layout(deck);
-    return solve({ tab, down: tab.map(t => t.length - 1), stock, waste: [], found: [0, 0, 0, 0], mode }, budget, wantPath);
+    return { tab, down: tab.map(t => t.length - 1), stock, waste: [], found: [0, 0, 0, 0], mode };
   }
+  function solveDeck(deck, mode, budget, wantPath) { return solve(start(deck, mode), budget, wantPath); }
 
   // small deterministic PRNG for seeded (daily) shuffles
   function mulberry32(a) {
@@ -173,48 +175,78 @@ function KSolverFactory(root) {
     return null;
   }
 
-  // Baby Mode: can a simple player who never peeks at face-down cards win this deal? The player plays to the
+  // Baby Mode: can a simple player who never peeks at face-down cards win from here? The player plays to the
   // foundations whenever it can, prefers moves that uncover a hidden card, puts kings into empty columns only
   // to free a hidden card, plays the waste onto the board, and otherwise draws (recycling the deck until a
-  // whole pass changes nothing).
-  function blindWin(deck, mode, log) {
-    const L = log ? (...m) => log.push(m) : () => {};
-    const { tab, stock } = layout(deck);
-    const cols = tab.map(t => t.slice()), down = tab.map(t => t.length - 1), found = [0, 0, 0, 0];
-    let st = stock.slice(), wa = [];
+  // whole pass changes nothing). -> its winning moves in solve()'s format, or null if it gets stuck
+  function blindPath(g) {
+    const cols = g.tab.map(t => t.slice()), down = g.down.slice(), found = g.found.slice(), path = [];
+    const st = g.stock.slice(), wa = g.waste.slice();
     const top = a => a[a.length - 1];
     const toF = c => found[suit(c)] === rank(c) - 1;
     const onto = (c, b) => { const u = cols[b]; return u.length ? (red(c) !== red(top(u)) && rank(top(u)) === rank(c) + 1) : rank(c) === 13; };
     const flip = k => { if (cols[k].length && down[k] >= cols[k].length) down[k] = cols[k].length - 1; };
     let idle = 0;
     for (let guard = 0; guard < 4000; guard++) {
-      if (found.every(f => f === 13)) return true;
-      if (down.every(d => d <= 0) && !st.length && !wa.length) return true;           // everything face-up: just finish
+      if (found.every(f => f === 13)) return path;
+      if (down.every(d => d <= 0) && !st.length && !wa.length) return path;           // everything face-up: just finish
       let moved = false;
       // 1. anything to a foundation
-      for (let k = 0; k < 7 && !moved; k++) if (cols[k].length > down[k] && toF(top(cols[k]))) { L('tf', k); found[suit(cols[k].pop())]++; flip(k); moved = true; }
-      if (!moved && wa.length && toF(top(wa))) { L('wf'); found[suit(wa.pop())]++; moved = true; }
+      for (let k = 0; k < 7 && !moved; k++) if (cols[k].length > down[k] && toF(top(cols[k]))) { const c = cols[k].pop(); path.push(['tf', k, c]); found[suit(c)]++; flip(k); moved = true; }
+      if (!moved && wa.length && toF(top(wa))) { path.push(['wf', wa.length]); found[suit(wa.pop())]++; moved = true; }
       // 2. move a whole face-up run off hidden cards (onto the column with the most hidden cards first)
       if (!moved) {
         const order = [0, 1, 2, 3, 4, 5, 6].filter(k => down[k] > 0 && cols[k].length > down[k]).sort((x, y) => down[y] - down[x]);
         for (const a of order) {
           const c = cols[a][down[a]];
           const b = [0, 1, 2, 3, 4, 5, 6].find(x => x !== a && cols[x].length && onto(c, x)) ?? (rank(c) === 13 ? [0, 1, 2, 3, 4, 5, 6].find(x => !cols[x].length) : undefined);
-          if (b !== undefined) { L('tt', a, b, cols[a].length - down[a]); cols[b].push(...cols[a].splice(down[a])); flip(a); moved = true; break; }
+          if (b !== undefined) { path.push(['tt', a, b, cols[a].length - down[a]]); cols[b].push(...cols[a].splice(down[a])); flip(a); moved = true; break; }
         }
       }
       // 3. the waste card onto the board
       if (!moved && wa.length) {
         const c = top(wa), b = [0, 1, 2, 3, 4, 5, 6].find(x => cols[x].length && onto(c, x)) ?? (rank(c) === 13 ? [0, 1, 2, 3, 4, 5, 6].find(x => !cols[x].length) : undefined);
-        if (b !== undefined) { L('wt', b); cols[b].push(wa.pop()); moved = true; }
+        if (b !== undefined) { path.push(['wt', wa.length, null, b]); cols[b].push(wa.pop()); moved = true; }
       }
       if (moved) { idle = 0; continue; }
       // 4. draw / recycle; give up after a full pass with nothing to do
-      if (st.length) { L('draw'); for (let k = 0; k < mode && st.length; k++) wa.push(st.pop()); }
-      else if (wa.length) { if (++idle > 1) return false; L('recycle'); while (wa.length) st.push(wa.pop()); }
-      else return false;
+      if (st.length) for (let k = 0; k < g.mode && st.length; k++) wa.push(st.pop());
+      else if (wa.length) { if (++idle > 1) return null; while (wa.length) st.push(wa.pop()); }
+      else return null;
     }
-    return false;
+    return null;
+  }
+  const blindWin = (deck, mode) => !!blindPath(start(deck, mode));
+
+  // For hints when no win is known: the next useful move in solve()'s format, or null if a full pass through the
+  // deck offers nothing. Every move here is progress that none of the others takes back, so following them one
+  // after another never goes in circles.
+  function nextMove(g) {
+    const { tab, down, found } = g, COLS = [0, 1, 2, 3, 4, 5, 6];
+    const top = a => a[a.length - 1], king = c => rank(c) === 13, toF = c => found[suit(c)] === rank(c) - 1;
+    const fits = (c, t) => red(c) !== red(t) && rank(t) === rank(c) + 1;
+    // columns that card c can move to from column `from` (kings: the first empty one)
+    const spots = (c, from) => king(c) ? COLS.filter(k => !tab[k].length).slice(0, 1) : COLS.filter(k => k !== from && tab[k].length && fits(c, top(tab[k])));
+    // [position in draw order, card] for each deck card that can come up: the rest of this pass, then a fresh one
+    const T = g.waste.concat(g.stock.slice().reverse()), at = new Set(g.waste.length ? [g.waste.length] : []);
+    for (const from of [g.waste.length, 0]) for (let p = from; p < T.length;) at.add(p = Math.min(p + g.mode, T.length));
+    const deck = [...at].map(p => [p, T[p - 1]]);
+    const hiding = COLS.filter(k => down[k]).sort((a, b) => down[b] - down[a]);      // columns with hidden cards, most first
+    let b;
+    // 1. a column's top card to its foundation
+    for (const a of COLS) if (tab[a].length && toF(top(tab[a]))) return ['tf', a, top(tab[a])];
+    // 2. uncover a hidden card
+    for (const a of hiding) if ((b = spots(tab[a][down[a]], a)).length) return ['tt', a, b[0], tab[a].length - down[a]];
+    // 3. lift the end of a run off a card that can go to its foundation
+    for (const a of COLS) for (let j = down[a] + 1; j < tab[a].length; j++)
+      if (toF(tab[a][j - 1]) && (b = spots(tab[a][j], a)).length) return ['tt', a, b[0], tab[a].length - j];
+    // 4. empty a column when a king is waiting for one
+    if (hiding.some(a => king(tab[a][down[a]])) || deck.some(d => king(d[1])))
+      for (const a of COLS) if (tab[a].length && !down[a] && !king(tab[a][0]) && (b = spots(tab[a][0], a)).length) return ['tt', a, b[0], tab[a].length];
+    // 5. a deck card that lets a hidden card be uncovered next, else the first one that can be played at all
+    for (const [p, c] of deck) for (b of spots(c)) if (hiding.some(a => a !== b && fits(tab[a][down[a]], c))) return ['wt', p, null, b];
+    for (const [p, c] of deck) if (toF(c)) return ['wf', p]; else if ((b = spots(c)).length) return ['wt', p, null, b[0]];
+    return null;
   }
   function easyDeck(mode, tries) {
     for (let n = 0; n < (tries || 3000); n++) {
@@ -224,7 +256,7 @@ function KSolverFactory(root) {
     return null;
   }
 
-  const api = { solve, solveDeck, layout, seededDeck, dailyDeck, hashStr, blindWin, easyDeck };
+  const api = { solve, solveDeck, layout, start, seededDeck, dailyDeck, hashStr, blindPath, blindWin, nextMove, easyDeck };
   root.KSolver = api;
   return api;
 }

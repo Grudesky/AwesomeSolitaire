@@ -196,10 +196,11 @@ function state() {
   };
 }
 function hintHarness(game, responses, finishPlan = null) {
-  const calls = { solver: 0, flashes: [], dialogs: [] };
+  const calls = { solver: 0, flashes: [], dialogs: [], callouts: [], menuOpen: false };
   const context = {
     S: game, undoStack: ['previous move'], finishing: false, drag: null, current: 'game',
     HINT_BUDGET: 60000, dealing: () => false, top: a => a[a.length - 1],
+    dialogOpen: () => calls.menuOpen, callout: t => calls.callouts.push(t),
     locate: c => {
       for (let i = 0; i < game.tab.length; i++) {
         const j = game.tab[i].indexOf(c);
@@ -209,7 +210,7 @@ function hintHarness(game, responses, finishPlan = null) {
     },
     Solver: { run: async () => {
       const result = responses[calls.solver++];
-      return result === 'error' ? null : { path: result ?? null };
+      return result === 'error' ? null : { path: result ?? null, wins: !!result };
     } },
     solvePlan: () => finishPlan, flashHint: h => calls.flashes.push(h),
     dialog: (...args) => calls.dialogs.push(args), closeDialog: () => {}, buzz: () => {},
@@ -218,16 +219,32 @@ function hintHarness(game, responses, finishPlan = null) {
   return { context, calls };
 }
 
-test('unproved positions do not produce looping hints or claim a deal is unwinnable', async () => {
-  for (const verified of [false, true]) {
+test('with nothing useful left, the message only suggests what the player can do', async () => {
+  for (const [verified, started, undo, tries] of [
+    [false, true, true, 'Try Undo or New Game.'], [false, false, false, 'Try New Game.'],
+    [true, true, true, 'Try Undo or Restart Deal.'], [true, true, false, 'Try Restart Deal.'], [true, false, false, 'Try New Game.'],
+  ]) {
     const game = state();
-    game.tab[0] = [32, 5]; game.tab[1] = [45]; game.verified = verified;
+    Object.assign(game, { verified, started }); game.tab[0] = [32, 5]; game.tab[1] = [45];
     const before = JSON.stringify(game), { context, calls } = hintHarness(game, [null]);
+    context.undoStack = undo ? ['previous move'] : [];
     await context.showHint();
     assert.equal(calls.flashes.length, 0);
-    assert.equal(calls.dialogs[0][0], 'No winning path found');
-    assert.match(calls.dialogs[0][1], verified ? /verified when dealt/ : /may still be solvable/);
+    assert.equal(calls.dialogs[0][0], 'No useful moves');
+    assert.ok(calls.dialogs[0][1].endsWith(tries), calls.dialogs[0][1]);
+    assert.equal(/can be won/.test(calls.dialogs[0][1]), verified);
     assert.equal(JSON.stringify(game), before);
+  }
+});
+
+test('a late hint leaves a menu the player has opened alone', async () => {
+  for (const response of [null, [['tf', 0, 0]]]) {
+    const game = state();
+    game.tab[0] = [0];
+    const { context, calls } = hintHarness(game, [response]), pending = context.showHint();
+    calls.menuOpen = true;
+    await pending;
+    assert.equal(calls.dialogs.length + calls.flashes.length + calls.callouts.length, 0);
   }
 });
 
@@ -257,7 +274,7 @@ test('a changed position discards the old solver path', async () => {
   game.stock.push(10);
   await context.showHint();
   assert.equal(calls.solver, 2);
-  assert.equal(calls.dialogs[0][0], 'No winning path found');
+  assert.equal(calls.dialogs[0][0], 'No useful moves');
 });
 
 test('a complete auto-finish plan supplies a hint when the solver returns an empty path', async () => {
@@ -268,55 +285,107 @@ test('a complete auto-finish plan supplies a hint when the solver returns an emp
   assert.equal(JSON.stringify(calls.flashes[0]), JSON.stringify({ cards: [0], found: 0 }));
 });
 
-for (const mode of [1, 3]) {
-  test(`verified hints lead a Draw ${mode} deal to a win without repeating a board`, async () => {
-    let deck;
-    for (let seed = 1; seed <= 50 && !deck; seed++) {
-      const candidate = solver.seededDeck(seed);
-      if (solver.solveDeck(candidate, mode, 60000)) deck = candidate;
-    }
-    assert.ok(deck, 'No verified test deal found');
-    const layout = solver.layout(deck), game = state();
-    game.mode = mode; game.tab = layout.tab; game.stock = layout.stock;
-    game.up.fill(false); game.tab.forEach(t => { game.up[t[t.length - 1]] = true; });
-    game.fan = 0; game.moves = 0;
-    const context = {
-      S: game, undoStack: [], finishing: false, drag: null, current: 'game',
-      HINT_BUDGET: 60000, dealing: () => false,
-      Solver: { run: async (_op, [g, budget]) => ({ path: solver.solve(g, budget, true) || null }) },
-      flashHint: h => { context.hint = h; },
-      dialog: (title, message) => { context.failure = `${title}: ${message}`; },
-      save: () => {}, updateHud: () => {}, render: () => {}, scoreMove: () => {},
-      markStarted: () => {}, sfx: () => {}, buzz: () => {}, afterMove: () => {},
-      callout: () => {}, flipGlint: () => {}, setTimeout: () => {}, closeDialog: () => {},
-    };
-    context.snap = () => JSON.stringify(context.S);
-    vm.runInNewContext(
-      section('const SUITS =', '// flavors:') +
-      section('// ---------- rules ----------', 'function autoTarget(') +
-      section('function solvePlan()', 'let plan = null') +
-      section('function locate(c)', 'let drag = null') +
-      hintSource + '\nglobalThis.api = { legal, doMove, tapStock, locate, showHint };', context
-    );
+// Follows game.js's own hints (and its worker's hint search) through its own rules until they win or run out.
+const hintSearch = vm.runInNewContext(section('const ops = K => ({', '  function get() {') + 'ops', {})(solver).hint;
+function hintPlayer(deck, mode, { verified = true, daily = null, budget = 60000 } = {}) {
+  const layout = solver.layout(deck), game = state(), notes = [];
+  Object.assign(game, { mode, verified, daily, deck, tab: layout.tab, stock: layout.stock, started: false, seed: 1, fan: 0, moves: 0 });
+  game.up.fill(false); game.tab.forEach(t => { game.up[t[t.length - 1]] = true; });
+  const context = {
+    S: game, undoStack: [], finishing: false, drag: null, current: 'game',
+    HINT_BUDGET: budget, DAILY_BUDGET: 100000, dealing: () => false, dialogOpen: () => false,
+    Solver: { run: async (_op, args) => hintSearch(args) },
+    flashHint: h => { context.hint = h; },
+    dialog: (title, message) => { context.message = `${title}: ${message}`; },
+    save: () => {}, updateHud: () => {}, render: () => {}, scoreMove: () => {}, setMult: () => {},
+    markStarted: () => { context.S.started = true; }, sfx: () => {}, buzz: () => {}, afterMove: () => {}, checkAutoFinish: () => {},
+    callout: t => { if (!/complete!$/.test(t)) notes.push(t); }, flipGlint: () => {}, setTimeout: () => {}, closeDialog: () => {},
+  };
+  context.snap = () => JSON.stringify(context.S);
+  vm.runInNewContext(
+    section('const SUITS =', '// flavors:') + section('// ---------- rules ----------', 'function autoTarget(') +
+      section('function undo()', 'function afterMove()') + section('function solvePlan()', 'let plan = null') +
+      section('function locate(c)', 'let drag = null') + hintSource + '\nglobalThis.api = { legal, doMove, tapStock, locate, showHint, undo };', context
+  );
+  const { api } = context, won = () => context.S.found.every(f => f.length === 13);
+  // asks for a hint and plays it; false when there's none to play
+  async function follow() {
+    context.hint = null;
+    await api.showHint();
+    if (!context.hint) return false;
+    if (context.hint.stock) { api.tapStock(); return true; }
+    const src = api.locate(context.hint.cards[0]);
+    const dst = context.hint.found != null ? { pile: 'found', i: context.hint.found } : { pile: 'tab', i: context.hint.col };
+    assert.ok(api.legal(src, dst), 'Hint suggested an illegal move');
+    api.doMove(src, dst);
+    return true;
+  }
+  async function finish() {
     const seen = new Set();
-    for (let steps = 0; game.found.reduce((n, f) => n + f.length, 0) < 52; steps++) {
-      assert.ok(steps < 3000, 'Hints did not lead to a win');
-      const key = JSON.stringify([game.tab, game.stock, game.waste, game.found, game.up]);
+    for (let steps = 0; !won(); steps++) {
+      assert.ok(steps < 3000, 'Hints never ended');
+      const g = context.S, key = JSON.stringify([g.tab, g.stock, g.waste, g.found, g.up]);
       assert.ok(!seen.has(key), 'Hints returned to an earlier board');
-      seen.add(key); context.hint = null;
-      await context.api.showHint();
-      assert.ok(context.hint, context.failure || 'No hint');
-      if (context.hint.stock) context.api.tapStock();
-      else {
-        const src = context.api.locate(context.hint.cards[0]);
-        const dst = context.hint.found != null
-          ? { pile: 'found', i: context.hint.found } : { pile: 'tab', i: context.hint.col };
-        assert.ok(context.api.legal(src, dst), 'Hint suggested an illegal move');
-        context.api.doMove(src, dst);
-      }
+      seen.add(key);
+      if (!await follow()) return false;
+    }
+    return true;
+  }
+  return { context, notes, follow, finish, undo: api.undo };
+}
+const seeds = (count, want) => { const out = []; for (let s = 1; out.length < count; s++) if (want(solver.seededDeck(s))) out.push(solver.seededDeck(s)); return out; };
+
+for (const mode of [1, 3]) {
+  test(`hints lead a winnable Draw ${mode} deal to a win without repeating a board`, async () => {
+    const player = hintPlayer(seeds(1, d => solver.solveDeck(d, mode, 60000))[0], mode);
+    assert.ok(await player.finish(), player.context.message);
+    assert.equal(player.notes.length, 0);
+  });
+
+  // a tiny search budget makes "no known win" common, so the fallback moves do most of the work
+  test(`hints on Draw ${mode} deals with no known win keep going without looping`, async () => {
+    let wins = 0, moved = 0;
+    const decks = seeds(40, d => !solver.solveDeck(d, mode, 300));
+    for (const deck of decks) {
+      const player = hintPlayer(deck, mode, { verified: false, budget: 300 });
+      if (await player.finish()) wins++; else assert.match(player.context.message, /^No useful moves: It looks like/);
+      if (player.context.S.moves) moved++;
+      assert.ok(player.notes.every(t => t === 'No sure win from here'));
+    }
+    assert.ok(moved >= 38, `only ${moved}/40 deals got a first hint`);
+    assert.ok(wins >= 4, `only ${wins}/40 ended in a win`);
+  });
+
+  test(`hints always win a Draw ${mode} Baby Mode deal, even one the solver can't prove`, async () => {
+    for (const deck of seeds(8, d => solver.blindWin(d, mode) && !solver.solveDeck(d, mode, 3000))) {
+      const player = hintPlayer(deck, mode, { budget: 3000 });
+      assert.ok(await player.finish(), player.context.message);
+      assert.equal(player.notes.length, 0);
     }
   });
 }
+
+test('daily deals get hints from the same search budget that proved them', async () => {
+  const { deck } = solver.dailyDeck('2027-03-13', 1, 100000);
+  assert.ok(!solver.solveDeck(deck, 1, 60000), 'this date should need more than the normal hint budget');
+  const player = hintPlayer(deck, 1, { daily: '2027-03-13' });
+  assert.ok(await player.finish(), player.context.message);
+  assert.equal(player.notes.length, 0);
+});
+
+test('an uncertain hint says so once, and again after an undo', async () => {
+  const player = hintPlayer(seeds(1, d => !solver.solveDeck(d, 3, 60000) && solver.nextMove(solver.start(d, 3)))[0], 3, { verified: false, budget: 300 });
+  await player.follow(); await player.follow();
+  assert.deepEqual(player.notes, ['No sure win from here']);
+  player.undo(); await player.follow();
+  assert.equal(player.notes.length, 2);
+});
+
+test('a restarted deal is marked, so Play keeps it', async () => {
+  const { context } = dealHarness({ winnable: true });
+  assert.equal(await context.newGame('restart'), true);
+  assert.equal(context.S.restarted, true);
+});
 
 test('every recovery deal and suit variation wins through the game rules in both modes', async () => {
   const { context, math } = recoveryHarness([]);
@@ -331,45 +400,8 @@ test('every recovery deal and suit variation wins through the game rules in both
         for (const mode of [1, 3]) {
           assert.ok(solver.solveDeck(deck, mode, 60000), `${kind} deal ${index}, draw ${mode}`);
           if (kind === 'easy') assert.ok(solver.blindWin(deck, mode), `Baby Mode deal ${index}, draw ${mode}`);
-          const layout = solver.layout(deck), game = state();
-          game.mode = mode; game.tab = layout.tab; game.stock = layout.stock;
-          game.up.fill(false); game.tab.forEach(t => { game.up[t[t.length - 1]] = true; });
-          game.fan = 0; game.moves = 0;
-          const play = {
-            S: game, undoStack: [], finishing: false, drag: null, current: 'game',
-            HINT_BUDGET: 60000, dealing: () => false,
-            Solver: { run: async (_op, [g, budget]) => ({ path: solver.solve(g, budget, true) || null }) },
-            flashHint: h => { play.hint = h; },
-            dialog: (title, message) => { play.failure = `${title}: ${message}`; },
-            save: () => {}, updateHud: () => {}, render: () => {}, scoreMove: () => {},
-            markStarted: () => {}, sfx: () => {}, buzz: () => {}, afterMove: () => {},
-            callout: () => {}, flipGlint: () => {}, setTimeout: () => {}, closeDialog: () => {},
-          };
-          play.snap = () => JSON.stringify(play.S);
-          vm.runInNewContext(
-            section('const SUITS =', '// flavors:') +
-              section('// ---------- rules ----------', 'function autoTarget(') +
-              section('function solvePlan()', 'let plan = null') +
-              section('function locate(c)', 'let drag = null') +
-              hintSource + '\nglobalThis.api = { legal, doMove, tapStock, locate, showHint };', play
-          );
-          const seen = new Set();
-          for (let steps = 0; game.found.reduce((n, f) => n + f.length, 0) < 52; steps++) {
-            assert.ok(steps < 3000, 'Hints did not lead to a win');
-            const key = JSON.stringify([game.tab, game.stock, game.waste, game.found, game.up]);
-            assert.ok(!seen.has(key), 'Hints returned to an earlier board');
-            seen.add(key); play.hint = null;
-            await play.api.showHint();
-            assert.ok(play.hint, play.failure || 'No hint');
-            if (play.hint.stock) play.api.tapStock();
-            else {
-              const src = play.api.locate(play.hint.cards[0]);
-              const dst = play.hint.found != null
-                ? { pile: 'found', i: play.hint.found } : { pile: 'tab', i: play.hint.col };
-              assert.ok(play.api.legal(src, dst), 'Hint suggested an illegal move');
-              play.api.doMove(src, dst);
-            }
-          }
+          const player = hintPlayer(deck, mode);
+          assert.ok(await player.finish(), player.context.message);
         }
       }
     }
