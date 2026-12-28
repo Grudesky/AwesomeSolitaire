@@ -300,7 +300,11 @@ const Solver = (() => {
       const d = K.seededDeck(crypto.getRandomValues(new Uint32Array(1))[0]); if (K.solveDeck(d, mode, budget)) return { deck: d }; } return { deck: null }; },
     daily: ([date, mode, budget]) => ({ result: K.dailyDeck(date, mode, budget) }),
     easy: ([mode]) => K.easyDeck(mode),
-    hint: ([g, budget]) => ({ path: K.solve(g, budget, true) || null }),
+    // a winning line if one turns up (the Baby Mode player's, else the solver's), otherwise just the next useful move
+    hint: ([g, budget]) => {
+      const path = K.blindPath(g) || K.solve(g, budget, true), next = path ? null : K.nextMove(g);
+      return { path: path || (next ? [next] : null), wins: !!path };
+    },
   });
   function get() {
     if (worker !== null) return worker;
@@ -431,6 +435,7 @@ async function newGame(kind) {
   }
   deal(deck, daily, mode, verified);
   if (debug) { S.debug = true; save(); updateDailyTag(); }
+  if (kind === 'restart') { S.restarted = true; save(); }
   // the mode was switched again while we were shuffling: deal once more in the mode that's now chosen
   if (kind === 'new' && !S.started && S.mode !== settings.mode) newGame('new');
   return true;
@@ -545,7 +550,7 @@ function nextCallout() {
   setTimeout(nextCallout, 1500);       // scheduled first, so nothing below can stall the queue
   try { if (typeof onStart === 'function') onStart(); } catch (e) {}
   if (text === 'Hot Streak!') buzz('hot');
-  else if (text !== 'Shuffling…' && text !== 'No moves left' && !onStart) buzz('streak');
+  else if (text !== 'Shuffling…' && text !== NO_SURE_WIN && !onStart) buzz('streak');
   const box = $('#callout'), fl = box.querySelector('.flare'), tx = box.querySelector('.ctext');
   tx.textContent = text;
   fl.getAnimations().forEach(a => a.cancel()); tx.getAnimations().forEach(a => a.cancel());
@@ -748,6 +753,7 @@ function autoTarget(src) {
 function undo() {
   if (!undoStack.length || S.won) return;
   S = JSON.parse(undoStack.pop());
+  unsureSeed = null;                   // so the next hint says whether this position has a sure win
   setMult(S.mult || 1); sfx('slide', { gain: .7 });
   save(); updateHud(); render();
   checkAutoFinish();
@@ -1110,7 +1116,10 @@ function nudge(cards) {
 }
 
 // ---------- hint ----------
-let hinting = false, hintPlan = null;
+// Follows a winning line when one is known. Otherwise it suggests the next useful move (KSolver.nextMove, which
+// can't go in circles) and says that a win isn't certain from here: once, until you undo or a win turns up.
+const NO_SURE_WIN = 'No sure win from here';
+let hinting = false, hintPlan = null, unsureSeed = null;   // unsureSeed: the game (S.seed) it was last said in
 const hintLayoutKey = g => JSON.stringify([g.tab, g.waste, g.stock, g.found, g.up, g.mode]);
 function hintNextLayout(h) {
   const g = { tab: S.tab.map(t => t.slice()), waste: S.waste.slice(), stock: S.stock.slice(),
@@ -1135,19 +1144,26 @@ async function showHint() {
   const asked = hintLayoutKey(S);
   const g = { tab: S.tab.map(t => t.slice()), down: S.tab.map(t => t.filter(c => !S.up[c]).length), stock: S.stock.slice(),
               waste: S.waste.slice(), found: S.found.map(f => f.length), mode: S.mode };
-  let path, failed = false;
+  let path = null, failed = false, unsure = false;
   if (hintPlan && hintPlan.key === asked) path = hintPlan.path;
   else if (hintPlan && hintPlan.next === asked) path = hintPlan.path.slice(hintPlan.stock ? 0 : 1);
+  if (path && path.length) unsure = hintPlan.unsure;
   else {
-    const result = await Solver.run('hint', [g, HINT_BUDGET]);
+    // daily deals are proven with a bigger budget, so their hints need the same one to find that win again
+    const result = await Solver.run('hint', [g, S.daily ? DAILY_BUDGET : HINT_BUDGET]);
     failed = !result;
     path = result && result.path;
+    unsure = !!result && !result.wins;
   }
   hinting = false;
-  if (!S || hintLayoutKey(S) !== asked || current !== 'game') return;
+  // the player moved, left, or opened a menu while we were thinking
+  if (!S || hintLayoutKey(S) !== asked || current !== 'game' || dialogOpen()) return;
   let h = path && path.length ? hintFromOp(path[0], g) : null;
-  if (h) hintPlan = { key: asked, next: hintNextLayout(h), path, stock: !!h.stock };
-  else {
+  if (h) {
+    hintPlan = { key: asked, next: hintNextLayout(h), path, stock: !!h.stock, unsure };
+    if (!unsure) unsureSeed = null;
+    else if (unsureSeed !== S.seed) { unsureSeed = S.seed; callout(NO_SURE_WIN); }
+  } else {
     hintPlan = null;
     const steps = solvePlan();
     if (steps && steps.length) {
@@ -1162,11 +1178,10 @@ async function showHint() {
         [{ img: 'ok-button', ok: true, tap: closeDialog }]);
       buzz('invalid'); return;
     }
-    const recovery = undoStack.length ? 'Try Undo or Restart Deal.' : 'Try Restart Deal.';
-    const message = S.verified
-      ? `This deal was verified when dealt, but no winning path was found from this position. ${recovery}`
-      : `No winning path was found from this position. It may still be solvable. ${recovery}`;
-    dialog('No winning path found', message, [{ img: 'ok-button', ok: true, tap: closeDialog }]);
+    // only name things the player can do right now (Restart Deal isn't offered until a move has been made)
+    const tries = [undoStack.length && 'Undo', S.verified && S.started ? 'Restart Deal' : 'New Game'].filter(Boolean).join(' or ');
+    dialog('No useful moves', `${S.verified ? 'This deal can be won, but it' : 'It'} looks like there's no way forward from here. Try ${tries}.`,
+      [{ img: 'ok-button', ok: true, tap: closeDialog }]);
     buzz('invalid'); return;
   }
   flashHint(h);
@@ -1211,6 +1226,7 @@ function dialog(title, text, btns) {
   $('#dialog').classList.remove('hidden');
 }
 function closeDialog() { $('#dialog').classList.add('hidden'); }
+const dialogOpen = () => !$('#dialog').classList.contains('hidden');
 
 // ---------- settings / stats / help ----------
 function renderSettings() {
@@ -1295,7 +1311,9 @@ function restoreBackup(d) {
 // ---------- wiring ----------
 function wire() {
   wireImgBtn($('#mi-play'), () => {
-    const fresh = !S || S.won || (!S.started && (S.mode !== settings.mode || (wantsSolvedDeal() && !S.verified)));
+    // swap an untouched deal if it doesn't suit the settings any more, but not cards the player asked for (daily, restart)
+    const unproven = wantsSolvedDeal() && S && !S.verified && !S.daily && !S.restarted;
+    const fresh = !S || S.won || (!S.started && (S.mode !== settings.mode || unproven));
     show('game', true, () => { if (fresh) newGame('new'); if (S) checkAutoFinish(); });
   });
   wireImgBtn($('#mi-settings'), () => show('settings', true));

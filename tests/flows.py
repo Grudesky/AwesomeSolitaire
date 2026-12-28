@@ -141,11 +141,62 @@ async def t_hints_are_legal(b):
             n += 1
             if not res['hl'] and not res['sl']:
                 title = await a.pg.locator('#dlg-title').text_content()
-                if await a.pg.is_visible('#dialog') and title in ['No winning path found', 'Hint unavailable']:
+                if await a.pg.is_visible('#dialog') and title in ['No useful moves', 'Hint unavailable']:
                     await a.pg.click('#dlg-btns button >> nth=0')
                 else:
                     bad += 1
         check('hint highlights a move or explains why one is unavailable', bad == 0, f'{bad}/{n} empty')
+
+
+async def press_hint(a):
+    """press Hint and wait for the answer: True if it pointed at a move, False if a dialog came up instead"""
+    await a.pg.click('#btn-hint')
+    for _ in range(100):
+        if await a.ev("!!document.querySelector('.card.hint, .slot.hint')"): return True
+        if await a.pg.is_visible('#dialog'): return False
+        await a.pg.wait_for_timeout(50)
+    return False
+
+
+async def t_hints_without_a_win(b):
+    # deals the solver finds no win for; hints should still suggest a move on each, and say a win isn't certain
+    for mode, seeds in [(1, [6, 7, 10, 11, 14]), (3, [5, 6, 10, 11, 14])]:
+        async with App(b, settings={'mode': mode}) as a:
+            await a.play(); moves = notes = 0
+            for seed in seeds:
+                await a.ev(f"__T.deal(KSolver.seededDeck({seed}), null, {mode})"); await a.idle()
+                moves += await press_hint(a); await a.pg.wait_for_timeout(300)
+                notes += await a.ev("document.querySelector('#callout .ctext').textContent === 'No sure win from here'")
+            check(f'hints (Draw {mode}): deals with no known win still get a move, with a note', moves == notes == len(seeds), (moves, notes))
+            check(f'no page errors (hints, Draw {mode})', not a.errors, a.errors)
+    # a Draw 3 deal with nothing useful to do from the start
+    async with App(b, settings={'mode': 3}) as a:
+        await a.play(); await a.ev("__T.deal(KSolver.seededDeck(206), null, 3)"); await a.idle()
+        hinted = await press_hint(a); text = await a.pg.inner_text('#dlg-text'); await a.pg.click('#dlg-btns button >> nth=0')
+        await a.pg.click('#btn-deal'); await a.pg.wait_for_timeout(300); labels = await a.pg.inner_text('#dlg-btns')
+        check('no useful moves: the message only names options the menu has', not hinted and text.endswith('Try New Game.') and 'Restart' not in labels, (text, labels))
+
+
+async def t_hint_leaves_menu_open(b):
+    async with App(b) as a:
+        await a.play()
+        await a.ev("const P=Worker.prototype.postMessage; Worker.prototype.postMessage=function(m){ const t=this, args=arguments; if(m&&m.op==='hint') setTimeout(()=>P.apply(t,args),900); else P.apply(t,args) }; 0")
+        await a.ev("__T.deal(KSolver.seededDeck(206), null, 3)"); await a.idle()      # this one answers with a message
+        await a.pg.click('#btn-hint'); await a.pg.click('#btn-deal'); await a.pg.wait_for_timeout(2500)
+        check('a hint that arrives after you opened the New Game menu leaves it alone', await a.pg.inner_text('#dlg-title') == 'New game?')
+
+
+async def t_play_keeps_chosen_deals(b):
+    async def menu_and_back(a):
+        await a.pg.click('#btn-menu'); await a.pg.wait_for_timeout(800); await a.play(); await a.pg.wait_for_timeout(300); await a.idle()
+    async with App(b, settings={'mode': 3}) as a:
+        await a.play(); await a.ev("__T.deal(KSolver.seededDeck(5), null, 3)"); await a.idle(); d0 = (await a.S())['deck']
+        await a.ev("__T.settings.winnable = true"); await menu_and_back(a); d1 = (await a.S())['deck']
+        check('turning on Winnable swaps an untouched random deal for a proven one', d1 != d0 and await a.ev(f"!!KSolver.solveDeck({json.dumps(d1)}, 3, 60000)"))
+        await a.ev("__T.deal(KSolver.seededDeck(5), null, 3)"); await a.idle(); await a.ev("__T.tapStock()")
+        await a.pg.click('#btn-deal'); await a.pg.wait_for_timeout(300); await a.pg.click('#dlg-btns >> text=Restart Deal'); await a.pg.wait_for_timeout(300); await a.idle()
+        await menu_and_back(a); s = await a.S()
+        check('a restarted deal is still there after a trip to the menu, even with Winnable on', s['deck'] == d0 and not s['started'])
 
 
 async def t_restart_and_daily(b):
@@ -486,6 +537,7 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path='/usr/bin/google-chrome')
         tests = [t_autofinish_and_win, t_win_newgame_respects_winnable, t_screen_turn_race, t_mode_double_switch, t_stale_hint, t_hints_are_legal,
+                 t_hints_without_a_win, t_hint_leaves_menu_open, t_play_keeps_chosen_deals,
                  t_restart_and_daily, t_back_button, t_scoring_no_farming, t_settings_persist, t_mode_switch_started_game, t_old_save, t_timer,
                  t_rotation, t_backup_bad_file, t_reset_stats, t_first_launch_and_panels, t_menu_pan, t_full_game_wins, t_debug_win, t_baby_mode, t_new_game_dialog_counts_loss, t_custom_art, t_stars_toggle]
         for t in tests: await run(t.__name__, t, b)

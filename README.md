@@ -44,8 +44,7 @@ A personal rebuild of **Awesome Solitaire** by Wolter Group (iPhone/iPod touch, 
 - Dollar score with ×2 "Hot Streak!" multiplier (the point values are my guess, not the original's)
 - Per-mode stats: win rate, streaks, fastest win, fewest moves, best score
 - Saves your game if Android closes the app; the back button returns to the menu
-
-Winnable deals are verified from their initial layout; later moves can leave a position without a known winning path. Hints follow a verified path when one is found. If the solver cannot find one, the app says so rather than suggesting a move that may loop. An exhausted winnable-deal search is retried automatically; if that or the solver fails, a preverified recovery deal is used without interrupting play. Recovery deals have limited variety. An exhausted daily search uses a deterministic preverified recovery deal; persistent daily solver errors are reported rather than risking different daily deals on different devices.
+- Winnable, Baby Mode and Daily deals are proven winnable before they're dealt. Hints follow a winning line when one is known, and otherwise suggest the next useful move
 
 ## Android versions
 
@@ -92,7 +91,7 @@ Needs Python with Playwright and Chrome (`pip install playwright`).
 
 ```sh
 node --test tests/verified-deals-hints.test.js # focused solver, hint and deal regressions
-python tests/flows.py                          # 71 scripted checks: screens, dialogs, deals, hints, auto-finish, wins, stats, saves, rotation
+python tests/flows.py                          # 79 scripted checks: screens, dialogs, deals, hints, auto-finish, wins, stats, saves, rotation
 python tests/fuzz.py 500 1 portrait 1 0        # random taps/drags/draws/undos/reloads vs an independent rules model
 python tests/fuzz.py 500 2 landscape 3 1       # args: actions seed portrait|landscape draw(1|3) deck-on-left(0|1)
 ```
