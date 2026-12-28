@@ -1,3 +1,9 @@
+"""Decodes the pictures in an iPhone app, to get the original art out of an IPA (which is a zip file).
+usage: python tools/convert.py <the .app folder inside the unzipped IPA> <output folder>
+
+Needs Pillow and texture2ddecoder. Converts Apple's "crushed" PNGs and PVRTC textures (.pvr) to normal PNGs, copies
+fonts, text files and .plist files, and also writes each .plist as .json.
+"""
 import os, sys, struct, zlib, plistlib
 from PIL import Image
 import texture2ddecoder
@@ -6,9 +12,12 @@ src, dst = sys.argv[1], sys.argv[2]
 os.makedirs(dst, exist_ok=True)
 
 def uncrush(path):
+    """Opens a PNG, undoing Apple's "CgBI" changes to it if needed: no zlib header, blue and red swapped, and colors
+    multiplied by their alpha."""
     data = open(path, 'rb').read()
     if b'CgBI' not in data[:40]:
         return Image.open(path).convert('RGBA')
+    # normal decoders refuse these files, so read the chunks by hand and undo PNG's per-row filters
     pos = 8; idat = b''; w = h = 0
     while pos < len(data):
         ln, = struct.unpack('>I', data[pos:pos+4]); typ = data[pos+4:pos+8]
@@ -46,6 +55,7 @@ def uncrush(path):
     return img
 
 def pvr(path):
+    """Opens a PVRTC texture (the old .pvr format, 2 or 4 bits per pixel), the right way up."""
     d = open(path, 'rb').read()
     hdr = struct.unpack('<13I', d[:52])
     h, w, flags, size = hdr[1], hdr[2], hdr[4], hdr[5]

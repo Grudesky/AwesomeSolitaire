@@ -1,22 +1,22 @@
-// Sound effects and haptics.
-// Sound: the CC0 card-slide sample in sound-data.js. Haptics go through the Android app's native bridge
-// (window.AndroidHaptics) when present, otherwise navigator.vibrate.
+// Sound effects (window.Sfx) and haptics (window.Haptic).
 (function () {
   'use strict';
+  // ---------- sound ----------
   // One sound for everything: the CC0 "card-slide" sample (sound-data.js), played from different points
   // and at slightly different pitches so the snap lines up with what's happening on screen.
   let ctx = null, master = null, sample = null;
-  // name -> where the snap should land after the event (s), pitch, volume, and whether to soften it.
-  // In-game sounds are quieter and low-passed so the snap is less punchy; `whole` plays the full slide.
+  // What each sound does with the sample. lead: seconds from the event to the snap, rate: pitch, gain: volume,
+  // soft: low-passed so the snap is less punchy (in-game sounds), whole: play the full slide instead.
   const VOICES = {
     place: { lead: .12, rate: 1, gain: .5, soft: true },     // a card moving into place: snap as it arrives (~0.2s animation)
-    flip: { lead: .1, rate: 1.06, gain: .42, soft: true },
+    flip: { lead: .1, rate: 1.06, gain: .42, soft: true },    // a card turning over
     slide: { lead: .14, rate: .94, gain: .48, soft: true },  // undo / recycling the deck
-    draw: { lead: .07, rate: 1.14, gain: .4, soft: true },
+    draw: { lead: .07, rate: 1.14, gain: .4, soft: true },    // a card from the deck
     tap: { lead: .015, rate: 1.22, gain: .45 },              // menu and buttons: snap right away
     card: { whole: true, rate: 1, gain: .75 },               // Settings: one whole card slide
   };
-  const SOFT_HZ = 2800;
+  const SOFT_HZ = 2800;   // cutoff for soft sounds
+  // Sets up audio and decodes the sample; later calls just wake audio up if the system paused it.
   function init() {
     if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext; if (!AC || !window.CARD_SOUND) return;
@@ -29,7 +29,9 @@
   // audio can only start after a touch
   ['pointerdown', 'touchstart', 'keydown'].forEach(ev => addEventListener(ev, init, { capture: true, passive: true }));
 
-  const lastAt = {};
+  const lastAt = {};   // when each sound last played (any: any of them), on the audio clock
+  // Plays one of VOICES. opts, all optional: rate and gain multiply the voice's, vary = how much the pitch may wander (.08),
+  // delay in seconds, throttle = skip it if the same sound started less than this many seconds ago.
   function play(name, opts) {
     const v = VOICES[name];
     if (!v || !Sfx.enabled || !ctx || !sample || ctx.state !== 'running') return;
@@ -57,12 +59,14 @@
   const Sfx = window.Sfx = { enabled: true, play, init, drawMode };
 
   // ---------- haptics ----------
-  // patterns: [on, off, on, ...] in ms, with a strength 1-255 per pulse
+  // Through the Android app's bridge (window.AndroidHaptics, in MainActivity) when there is one, else navigator.vibrate.
+  // Each pattern is [on, off, on, ...] in ms, then the strength of each step (1-255, 0 for the gaps).
   const PATTERNS = {
     tap: [[8], [40]], place: [[12], [70]], flip: [[9], [45]], invalid: [[28, 45, 28], [140, 0, 110]],
     streak: [[16, 50, 22], [120, 0, 170]], hot: [[22, 45, 22, 45, 22, 45, 70], [150, 0, 180, 0, 210, 0, 255]],
     win: [[40, 70, 40, 70, 40, 90, 160], [160, 0, 190, 0, 220, 0, 255]],
   };
+  // plays one of PATTERNS, if haptics are on
   function buzz(kind) {
     if (!Haptic.enabled) return;
     const p = PATTERNS[kind]; if (!p) return;

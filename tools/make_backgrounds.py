@@ -28,11 +28,13 @@ def smooth_noise(h, w, scale, rng):
 
 
 def lowpass(img, radius):
+    """the picture blurred, as floats: its light and color without the fine detail"""
     return np.asarray(img.filter(ImageFilter.GaussianBlur(radius)), np.float32)
 
 
 # ---------------------------------------------------------------- Mundane
 def mundane():
+    """redraws the leather at full size and lights it like the original (see the top of this file)"""
     orig = Image.open(f'{src}/bg-mundane.jpg').convert('RGB')
     W, H = orig.size[0] * S, orig.size[1] * S
     base = lowpass(orig.resize((W, H), Image.BICUBIC), 7 * S)            # the original's light, no texture
@@ -73,6 +75,7 @@ def mundane():
 
 
 def Image_blur(a, r):
+    """blurs an array of floats with any range (Pillow only blurs 0-255)"""
     lo, hi = a.min(), a.max()
     im = Image.fromarray(((a - lo) / (hi - lo) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(r))
     return np.asarray(im, np.float32) / 255 * (hi - lo) + lo
@@ -80,6 +83,7 @@ def Image_blur(a, r):
 
 # ---------------------------------------------------------------- Lo-Fi
 def lofi():
+    """enlarges the light-leak photo smoothly, lifts its shadows and adds fresh grain (see the top of this file)"""
     orig = Image.open(f'{src}/bg-lofi.jpg').convert('RGB')
     W, H = orig.size[0] * S, orig.size[1] * S
     # strip the original's (blocky, low-res) grain, enlarge smoothly

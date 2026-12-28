@@ -17,11 +17,13 @@ VIEW = {'width': 412, 'height': 915} if ORIENT == 'portrait' else {'width': 915,
 # independent rules model + checks, installed in the page
 JS = r"""
 window.__M = (() => {
-  const suit = c => (c / 13) | 0, rank = c => c % 13 + 1, red = c => suit(c) < 2;
+  const suit = c => (c / 13) | 0, rank = c => c % 13 + 1, red = c => suit(c) < 2;   // cards are numbered as in game.js
   const RANKS = ['a','2','3','4','5','6','7','8','9','10','j','q','k'], SUITS = ['d','h','s','c'];
-  const name = c => RANKS[c % 13] + SUITS[suit(c)];
+  const name = c => RANKS[c % 13] + SUITS[suit(c)];   // the card's name, e.g. "10s"
+  // a copy of the piles, and of which cards are face-up
   const clone = S => ({ stock: S.stock.slice(), waste: S.waste.slice(), found: S.found.map(f => f.slice()), tab: S.tab.map(t => t.slice()), up: S.up.slice() });
-  const top = a => a[a.length - 1];
+  const top = a => a[a.length - 1];   // the playable card of a pile
+  // What's wrong with a position, if anything: cards missing or doubled, piles out of order, cards facing the wrong way.
   function invariants(S) {
     const errs = [], seen = new Array(52).fill(0);
     [...S.stock, ...S.waste, ...S.found.flat(), ...S.tab.flat()].forEach(c => seen[c]++);
@@ -40,6 +42,7 @@ window.__M = (() => {
     if (S.score < 0 || !Number.isFinite(S.score)) errs.push('bad score ' + S.score);
     return errs;
   }
+  // do the rules allow this move? src and dst are as in game.js
   function legal(S, src, dst) {
     const cards = src.pile === 'tab' ? S.tab[src.i].slice(src.j) : src.pile === 'waste' ? [top(S.waste)] : [top(S.found[src.i])];
     if (!cards.length || cards[0] == null) return false;
@@ -53,6 +56,7 @@ window.__M = (() => {
     }
     return false;
   }
+  // The position after a move, leaving S0 as it was. A src of 'stock' draws, or turns the deck over.
   function apply(S0, src, dst, mode) {
     const S = clone(S0);
     if (src === 'stock') {
@@ -65,8 +69,8 @@ window.__M = (() => {
     S.tab.forEach(t => { if (t.length && !S.up[top(t)]) S.up[top(t)] = true; });
     return S;
   }
-  const key = S => JSON.stringify([S.stock, S.waste, S.found, S.tab, S.up]);
-  // where to touch a card so the touch lands on it (its uncovered top strip)
+  const key = S => JSON.stringify([S.stock, S.waste, S.found, S.tab, S.up]);   // a position as a string, to compare two
+  // where on the screen to touch a card (its top strip, which no card in its column covers); null if something's in the way
   function touchPoint(c) {
     const p = __T.positions[c]; if (!p) return null;
     const r = document.querySelector('#board').getBoundingClientRect(), U = __T.U;
@@ -74,6 +78,7 @@ window.__M = (() => {
     const el = document.elementFromPoint(x, y); const hit = el && el.closest('.card');
     return hit && +hit.dataset.c === c ? [x, y] : null;
   }
+  // where on the screen to drop a card for it to land on a pile
   function pileTarget(dst) {
     const S = __T.S, g = __T.layoutGeo(), r = document.querySelector('#board').getBoundingClientRect(), U = __T.U;
     let x, y;
@@ -102,6 +107,7 @@ window.__M = (() => {
 
 
 async def main():
+    """plays N random actions and checks the game against the model after each"""
     rnd = random.Random(SEED)
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path='/usr/bin/google-chrome')
@@ -114,6 +120,7 @@ async def main():
 
         booted = [False]
         async def boot():
+            """starts the app and presses Play: first with clean storage, after that as a reload that must keep the game"""
             if booted[0]:
                 await pg.reload()
             else:
@@ -125,12 +132,13 @@ async def main():
             await wait_idle()
 
         async def wait_idle():
+            """waits for dealing, auto-finish and screen turns to end (8 s at most)"""
             for _ in range(80):
                 busy = await pg.evaluate("__T.dealing() || __T.finishing || __T.turning")
                 if not busy: return
                 await pg.wait_for_timeout(100)
 
-        S = lambda: pg.evaluate("JSON.parse(JSON.stringify(__T.S))")
+        S = lambda: pg.evaluate("JSON.parse(JSON.stringify(__T.S))")   # a copy of the game state
         await boot()
         if (await S())['mode'] != MODE:   # first deal may predate the settings; deal again
             await pg.evaluate("__T.newGame('new')"); await pg.wait_for_timeout(300); await wait_idle()
@@ -138,6 +146,7 @@ async def main():
         stats = {'tap': 0, 'tap-move': 0, 'stock': 0, 'drag-ok': 0, 'drag-bad': 0, 'undo': 0, 'reload': 0, 'dom': 0, 'won': 0, 'autofinish': 0, 'newgame': 0}
 
         def fail(msg):
+            """notes a problem and carries on"""
             errors.append(msg)
 
         for step in range(N):

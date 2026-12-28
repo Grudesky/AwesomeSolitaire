@@ -1,33 +1,35 @@
 """Adds a flavor made from your own pictures.
-usage: python tools/add_flavor.py <id> "<Label>" <card-back image> <background image> [base flavor, default awesome]
+usage: python tools/add_flavor.py <id> "<Label>" <card-back image> <background image>
 
 Writes:
-  www/img/back-<id>.jpg  the inside of the card back (the game paints it into the base flavor's card sheet)
+  www/img/back-<id>.jpg  the inside of the card back (the game paints it into Awesome's card sheet)
   www/img/<id>-off.png / <id>-on.png  the Settings button (Lo-Fi's frame with your card back and label)
   www/img/bg-<id>.jpg  the game background (shown filling the screen)
 For high-res mode, upscale the background into www/img/hd/ (see README: tools/upscale.py with x4plus.pth;
 for a soft photo, a light blur first and plain model output give cleaner gradients).
-Then add <id> to FLAVORS, COVER_BG, SHEET_OF and BACK_ART in www/game.js and a button to Settings in www/index.html, and run tools/hdlist (see README).
+Then add <id> to FLAVORS, COVER_BG, SHEET_OF and BACK_ART in www/game.js, add a button to Settings in www/index.html, and
+list the new high-res files in www/hdlist.js.
 """
 import sys, pathlib
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent / 'www'
 fid, label, back_path, bg_path = sys.argv[1:5]
-base = sys.argv[5] if len(sys.argv) > 5 else 'awesome'
+base = sys.argv[5] if len(sys.argv) > 5 else 'awesome'   # not used any more: SHEET_OF in game.js decides which card sheet a flavor uses
 back = ImageOps.exif_transpose(Image.open(back_path)).convert('RGB')
 bg = ImageOps.exif_transpose(Image.open(bg_path)).convert('RGB')
 
 def fit(im, w, h):
-    """cover-crop to w x h"""
+    """scales and crops a picture to fill w x h exactly"""
     return ImageOps.fit(im, (round(w), round(h)), Image.LANCZOS)
 
 def rounded_mask(w, h, r, scale=4):
+    """a smooth-edged mask of a w x h rectangle with corners of radius r (not used any more: the game rounds the art itself)"""
     m = Image.new('L', (w * scale, h * scale), 0)
     ImageDraw.Draw(m).rounded_rectangle((0, 0, w * scale - 1, h * scale - 1), r * scale, fill=255)
     return m.resize((w, h), Image.LANCZOS)
 
-# card back: the inside of the high-res back (195x294; the border is the base flavor's and stays)
+# card back: just the inside, at the high-res size (195x294); the border is part of Awesome's sheet
 fit(back, 195, 294).save(ROOT / 'img' / f'back-{fid}.jpg', quality=93)
 
 # Settings buttons from Lo-Fi's (plain frame, no sparkles): new card art inside the card, new label

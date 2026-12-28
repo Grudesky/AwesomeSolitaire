@@ -1,3 +1,6 @@
+// Tests for solved deals (Winnable, Baby Mode, daily) and hints. Run with: node --test tests/verified-deals-hints.test.js
+// game.js can't be loaded without a page, so these cut the parts they need out of its source (see section) and run them
+// with stand-ins for the rest of the game.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -6,12 +9,15 @@ const vm = require('node:vm');
 const solver = require('../www/solver.js');
 
 const source = fs.readFileSync(path.join(__dirname, '../www/game.js'), 'utf8');
+// the part of game.js from one piece of text up to another; fails if either has been renamed
 function section(start, end) {
   const first = source.indexOf(start), last = source.indexOf(end, first);
   assert.ok(first >= 0 && last > first, `Missing source section: ${start}`);
   return source.slice(first, last);
 }
 
+// The deal-picking code (backup deals, takeDeal, dailyDeck) with a fake solver that gives these answers in order, then null.
+// -> { context.api, math (to control random picks), calls to the solver, warnings }
 function recoveryHarness(responses) {
   const calls = [], warnings = [];
   const math = Object.create(Math);
@@ -53,6 +59,8 @@ test('exhausted or failed solver requests recover with a verified deal', async (
   }
 });
 
+// newGame() with a game already on the table and everything around it faked; every kind of deal it asks for gives `result`.
+// -> { context, calls: what it dealt and which dialogs it opened, previous: the game that was on the table }
 function dealHarness(settings, result = null) {
   const previous = { deck: [8, 9], mode: 3, started: true };
   const calls = { deals: [], dialogs: [] };
@@ -189,12 +197,15 @@ test('startup does not create a random deal when a solved deal is required', () 
 });
 
 const hintSource = section('// ---------- hint ----------', 'function flashHint(h)');
+// an empty table, for tests that only need a few cards
 function state() {
   return {
     tab: [[], [], [], [], [], [], []], stock: [], waste: [], found: [[], [], [], []],
     up: Array(52).fill(true), mode: 1, verified: true, won: false,
   };
 }
+// showHint() on a given table, with a fake solver that gives these answers in order ('error' = it broke). finishPlan is what
+// solvePlan() returns. -> { context, calls: solver runs, hints shown, dialogs, notes; set menuOpen to fake an open menu }
 function hintHarness(game, responses, finishPlan = null) {
   const calls = { solver: 0, flashes: [], dialogs: [], callouts: [], menuOpen: false };
   const context = {
@@ -285,8 +296,10 @@ test('a complete auto-finish plan supplies a hint when the solver returns an emp
   assert.equal(JSON.stringify(calls.flashes[0]), JSON.stringify({ cards: [0], found: 0 }));
 });
 
-// Follows game.js's own hints (and its worker's hint search) through its own rules until they win or run out.
+// the hint job from game.js's solver worker
 const hintSearch = vm.runInNewContext(section('const ops = K => ({', '  function get() {') + 'ops', {})(solver).hint;
+// Deals a game that can be played by following game.js's own hints through its own rules, checking each move on the way.
+// -> { context, notes: callouts shown, follow: play one hint, finish: play them all, undo }
 function hintPlayer(deck, mode, { verified = true, daily = null, budget = 60000 } = {}) {
   const layout = solver.layout(deck), game = state(), notes = [];
   Object.assign(game, { mode, verified, daily, deck, tab: layout.tab, stock: layout.stock, started: false, seed: 1, fan: 0, moves: 0 });
@@ -307,7 +320,7 @@ function hintPlayer(deck, mode, { verified = true, daily = null, budget = 60000 
       section('function undo()', 'function afterMove()') + section('function solvePlan()', 'let plan = null') +
       section('function locate(c)', 'let drag = null') + hintSource + '\nglobalThis.api = { legal, doMove, tapStock, locate, showHint, undo };', context
   );
-  const { api } = context, won = () => context.S.found.every(f => f.length === 13);
+  const { api } = context, won = () => context.S.found.every(f => f.length === 13);   // is every card on a foundation?
   // asks for a hint and plays it; false when there's none to play
   async function follow() {
     context.hint = null;
@@ -320,6 +333,7 @@ function hintPlayer(deck, mode, { verified = true, daily = null, budget = 60000 
     api.doMove(src, dst);
     return true;
   }
+  // follows hints to the end; true if that won. Fails if a board ever comes back, since that would be going in circles
   async function finish() {
     const seen = new Set();
     for (let steps = 0; !won(); steps++) {
@@ -333,6 +347,7 @@ function hintPlayer(deck, mode, { verified = true, daily = null, budget = 60000 
   }
   return { context, notes, follow, finish, undo: api.undo };
 }
+// the first `count` shuffles that pass a test, always the same ones
 const seeds = (count, want) => { const out = []; for (let s = 1; out.length < count; s++) if (want(solver.seededDeck(s))) out.push(solver.seededDeck(s)); return out; };
 
 for (const mode of [1, 3]) {

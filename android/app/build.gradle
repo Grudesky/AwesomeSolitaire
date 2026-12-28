@@ -6,6 +6,7 @@ plugins { id 'com.android.application' }
 def ks = new Properties()
 def ksFile = rootProject.file('keystore.properties')
 if (ksFile.exists()) ksFile.withInputStream { ks.load(it) }
+// a signing value from the properties file, else from the environment
 def sig = { k, env -> ks.getProperty(k) ?: System.getenv(env) }
 
 android {
@@ -41,6 +42,7 @@ android {
     sourceSets { main { assets.srcDirs += "$buildDir/generated/webassets" } }
 }
 
+// copies the game next to the build files, so the assets above always match www/
 def copyWeb = tasks.register('copyWeb', Sync) {
     from rootProject.file('../www')
     into "$buildDir/generated/webassets/www"
