@@ -30,9 +30,14 @@ import android.os.Vibrator;
 
 import androidx.webkit.WebViewAssetLoader;
 
+/**
+ * The whole app: a full-screen web view that runs the game bundled in assets/www, plus the few things a web page can't do
+ * by itself (vibration patterns, saving and opening backup files, picking pictures, the back button).
+ */
 public class MainActivity extends Activity {
     private WebView web;
 
+    // Sets up the web view and its bridges to the game, then loads the game.
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -55,6 +60,7 @@ public class MainActivity extends Activity {
         s.setTextZoom(100);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         web.setWebViewClient(new WebViewClient() {
+            // answers requests for the bundled files (the app has no internet permission, so nothing else can load)
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 return loader.shouldInterceptRequest(r.getUrl());
@@ -90,12 +96,14 @@ public class MainActivity extends Activity {
         hideBars();
     }
 
+    // Android brings the system bars back when the app loses focus (dialogs, the recents screen), so hide them again
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) hideBars();
     }
 
+    // Hides the status and navigation bars; a swipe from the edge shows them for a moment.
     @SuppressWarnings("deprecation")
     private void hideBars() {
         if (Build.VERSION.SDK_INT >= 30) {
@@ -112,6 +120,7 @@ public class MainActivity extends Activity {
         }
     }
 
+    // The back button: the game handles it (androidBack() in game.js) unless it's on its main menu, which closes the app.
     @SuppressWarnings("deprecation")
     @Override
     public void onBackPressed() {
@@ -120,12 +129,15 @@ public class MainActivity extends Activity {
         });
     }
 
-    // ---------- stats backup / restore through the system file picker ----------
+    // ---------- backup files and pictures, through the system file picker ----------
+    // which request an onActivityResult() belongs to, and what's waiting for it: the text to save, the page's file input
     private static final int REQ_SAVE = 41, REQ_OPEN = 42, REQ_IMAGE = 43;
     private String pendingSave = null;
     private ValueCallback<Uri[]> fileCb = null;
 
+    /** Backup bridge for the game (window.AndroidFiles). Results go back to window.onBackupSaved and window.onBackupPicked. */
     class Files {
+        // asks where to save a backup; onActivityResult() then writes `text` there
         @JavascriptInterface
         public void save(String name, String text) {
             runOnUiThread(() -> {
@@ -135,6 +147,7 @@ public class MainActivity extends Activity {
                 startActivityForResult(i, REQ_SAVE);
             });
         }
+        // asks for a backup file to restore
         @JavascriptInterface
         public void open() {
             runOnUiThread(() -> {
@@ -145,9 +158,10 @@ public class MainActivity extends Activity {
         }
     }
 
+    // Makes sure the game can read a picked picture. Its web view can't decode HEIC/HEIF (what some phone cameras save),
+    // but Android 9+ can, so those are converted to a JPEG in the cache first (4096 px at most). Everything else (JPEG,
+    // PNG, GIF, WebP, BMP, AVIF...) is passed through.
     @SuppressWarnings("deprecation")
-    // The game's web view can't decode HEIC/HEIF (what some phone cameras save). Android 9+ can, so those are
-    // converted to a JPEG in the cache first. Everything else (JPEG, PNG, GIF, WebP, BMP, AVIF...) is passed through.
     private Uri webReadable(Uri uri) {
         try {
             String type = getContentResolver().getType(uri);
@@ -170,6 +184,7 @@ public class MainActivity extends Activity {
         }
     }
 
+    // The player is back from a file picker: hand the picture to the page, write the backup, or read one and pass it on.
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
@@ -202,10 +217,13 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Haptics bridge for the game: pattern("0,12,40,12", "0,90,0,120") = waveform timings (ms) and strengths (0-255). */
+    /** Haptics bridge for the game (window.AndroidHaptics). */
     static class Haptics {
         private final Vibrator vib;
+        // on devices without a vibrator, vib is null or says it has none, and pattern() does nothing
         Haptics(Context c) { vib = (Vibrator) c.getSystemService(Context.VIBRATOR_SERVICE); }
+        // Vibrates in a pattern, e.g. pattern("0,12,40,12", "0,90,0,120"): how long each step lasts (ms) and how strong it is
+        // (0-255). Older phones, or ones that can't vary the strength, just use the timings.
         @JavascriptInterface
         @SuppressWarnings("deprecation")
         public void pattern(String timings, String amps) {
@@ -222,7 +240,9 @@ public class MainActivity extends Activity {
         }
     }
 
+    // pause the page's animations while the app is in the background
     @Override protected void onPause() { super.onPause(); web.onPause(); }
     @Override protected void onResume() { super.onResume(); web.onResume(); }
+    // lets onCreate() pick up the same page if Android restarts the activity (the page saves the game itself)
     @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); web.saveState(out); }
 }

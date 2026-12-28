@@ -1,5 +1,8 @@
-"""Upscale images x4 with Real-ESRGAN (via spandrel), alpha-aware, tiled, then resize by --scale relative to the source.
-usage: upscale.py MODEL SCALE OUTDIR files...
+"""Upscales pictures with Real-ESRGAN (run through spandrel): x4 with the AI model, then resized to SCALE times the original.
+usage: python tools/upscale.py MODEL SCALE OUTDIR files...
+
+Transparency is upscaled separately, and the original's colors are kept: the AI only adds detail. Set the DETAIL
+environment variable below 1 to mix in less of it. The README lists the models and commands used for www/img/hd/.
 """
 import sys, os, time
 import numpy as np, torch
@@ -14,7 +17,8 @@ model = ModelLoader().load_from_file(model_path).eval()
 TILE, PAD = 192, 12
 
 @torch.inference_mode()
-def sr(arr):  # arr HxWx3 float 0..1 -> 4H x 4W x 3
+def sr(arr):
+    """AI-upscales an H x W x 3 array of floats (0..1) to 4H x 4W x 3, in overlapping tiles to save memory"""
     h, w, _ = arr.shape
     out = np.zeros((h * 4, w * 4, 3), np.float32)
     t = torch.from_numpy(arr).permute(2, 0, 1)[None]
@@ -29,7 +33,7 @@ def sr(arr):  # arr HxWx3 float 0..1 -> 4H x 4W x 3
     return out
 
 def bleed(img):
-    """fill fully-transparent pixels with nearby opaque colours so edges don't get dark halos"""
+    """fills fully transparent pixels with nearby opaque colors, so edges don't get dark halos"""
     rgb = img.convert('RGB'); a = img.getchannel('A')
     mask = a.point(lambda v: 255 if v > 0 else 0)
     base = Image.new('RGB', img.size, (0, 0, 0)); base.paste(rgb, mask=mask)

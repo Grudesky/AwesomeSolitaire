@@ -8,12 +8,14 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 img { -webkit-user-drag: none; user-drag: none; }
 .hidden { display: none !important; }
 
+/* --u is one logical point (the original's 320x480 layout) in CSS px, set by game.js; the --i-* pictures swap to their
+   high-res copies in #app.hd */
 #app { position: fixed; inset: 0; --u: 1px; --i-menubg1: url(img/menu-bg1.jpg); --i-star1: url(img/menu-star-parallax.png); --i-star2: url(img/menu-star-parallax2.png); --i-border: url(img/menu-border.png); --i-info: url(img/info-button.png); --i-menubg2: url(img/menu-bg2.jpg); }
 #app.hd { --i-menubg1: url(img/hd/menu-bg1.jpg); --i-star1: url(img/hd/menu-star-parallax.png); --i-star2: url(img/hd/menu-star-parallax2.png); --i-border: url(img/hd/menu-border.png); --i-info: url(img/hd/info-button.png); --i-menubg2: url(img/hd/menu-bg2.jpg); }
 .screen { position: absolute; inset: 0; display: none; overflow: hidden; }
 .screen.active { display: block; }
 
-/* image buttons: pressed state swaps to the "-on" art */
+/* art buttons: game.js sets the picture, and swaps in the "-on" one while pressed */
 .imgbtn { display: block; background-size: 100% 100%; background-repeat: no-repeat; }
 
 /* ===== MENU ===== */
@@ -123,8 +125,8 @@ img { -webkit-user-drag: none; user-drag: none; }
 .dlg-btns { display: flex; flex-direction: column; align-items: center; gap: calc(8 * var(--u)); }
 .dlg-btns .ok { width: calc(111 * var(--u)); height: calc(64 * var(--u)); }
 
+/* ===== LAYERS, SPLASH, BUTTONS AND TWEAKS ===== */
 .screen { backface-visibility: hidden; }
-/* star layers in Settings sit between the background and the frame */
 /* drifting star layers on the panels sit between the background and the frame */
 .panel .stars { z-index: 0; }
 .panel .stage { z-index: 1; }
@@ -158,7 +160,7 @@ img { -webkit-user-drag: none; user-drag: none; }
 /* landscape: the menus stay a centred portrait column, the board gets its own wider layout */
 #app.land .panel .stage { padding-top: calc(54 * var(--u)); }
 #stats .stage { padding-bottom: calc(44 * var(--u)); }
-/* scrollable panels: never squash their items to fit (image-only buttons would shrink to nothing) */
+/* panels: never squash their items to fit (image-only buttons would shrink to nothing), let them scroll instead */
 .panel .stage > * { flex-shrink: 0; }
 .credit { margin-top: calc(4 * var(--u)); }
 .credit a { color: #b4f0ff; text-decoration: underline; }
@@ -168,8 +170,9 @@ img { -webkit-user-drag: none; user-drag: none; }
 .toggle.baby small { font-size: .72em; opacity: .8; }
 .toggle.baby + .toggle.debug { margin-top: calc(10 * var(--u)); }
 
-/* custom art: settings rows and the cropper */
+/* Settings: "Stars in game" turned off */
 #app.no-stars #game .stars { display: none; }
+/* ===== CUSTOM ART: the settings rows and the crop screen ===== */
 .custom-row { display: flex; align-items: center; gap: calc(6 * var(--u)); align-self: stretch; margin-top: calc(6 * var(--u)); font-size: calc(14 * var(--u)); }
 .custom-row .custom-name { flex: 1; }
 .custom-row .thumb { width: calc(20 * var(--u)); height: calc(30 * var(--u)); border-radius: calc(2 * var(--u)); background: center / cover no-repeat;

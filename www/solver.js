@@ -1,22 +1,35 @@
-// Klondike solver: proves a deal winnable (draw 1 or draw 3, unlimited passes through the deck).
-// Deterministic (fixed node budget, no randomness), so the same deal gives the same answer on every device,
-// which the daily deal relies on. Runs in a Web Worker in the game, and under node for testing.
+// Klondike solver (draw 1 or draw 3, unlimited passes through the deck): proves deals winnable, finds hints, and picks
+// the daily and Baby Mode deals. Runs in a Web Worker in the game, and under node for testing.
 //
-// Card encoding matches game.js: c = suit * 13 + (rank - 1), suits d h s c (d and h are red).
-// KSolverFactory's source is also used to start a Web Worker (game.js), so it must stay self-contained.
+// Only easyDeck() is random. Everything else counts steps instead of time and gives the same answer on every device,
+// which the daily deal relies on: a change to solve(), seededDeck() or hashStr() can change which deal a date gets.
+//
+// Cards are numbered as in game.js: suit * 13 + rank - 1, suits d h s c (d and h are red).
+// KSolverFactory's source is also copied into a Web Worker (game.js), so it must stay self-contained.
 function KSolverFactory(root) {
   'use strict';
-  const suit = c => (c / 13) | 0, rank = c => (c % 13) + 1, red = c => suit(c) < 2;
+  const suit = c => (c / 13) | 0, rank = c => (c % 13) + 1, red = c => suit(c) < 2;   // 0-3, 1-13 (ace to king), diamonds or hearts?
 
-  // deal(deck) -> the layout game.js makes: tableau column j gets deck.pop() for rows 0..j, rest is the stock
+  // the layout deal() in game.js makes: column j gets deck.pop() for rows 0..j, and the rest is the stock
   function layout(deck) {
     const d = deck.slice(), tab = [[], [], [], [], [], [], []];
     for (let i = 0; i < 7; i++) for (let j = i; j < 7; j++) tab[j].push(d.pop());
     return { tab, stock: d };
   }
 
-  // solve({tab, down, stock, waste, found, mode}, budget) -> true (proved winnable) / false (not proved)
-  //   tab: 7 arrays bottom->top; down: face-down count per column; stock: array, top = last; waste: bottom->top
+  // Can this position be won? solve(g, budget) -> true (proved), or false (no win found within `budget` steps, though
+  // there may be one). It's a depth-first search that sees every card, tries the most promising moves first and never
+  // looks at the same position twice.
+  //   g.tab: 7 columns, bottom -> top     g.down: how many cards are face-down in each     g.stock: top = last
+  //   g.waste: bottom -> top              g.found: cards on each foundation                g.mode: draw 1 or 3
+  // With wantPath, a win gives the list of moves instead of true:
+  //   ['tf', column, card, flipped]       the column's top card to its foundation
+  //   ['tt', from, to, count, flipped]    the last `count` cards of a column onto another
+  //   ['wf', p, was, card]                a deck card to its foundation
+  //   ['wt', p, was, column]              a deck card onto a column
+  // p is the card's place among the deck cards still in play, counting in draw order from 1. Getting it to the top of the
+  // waste (drawing, and turning the deck over if needed) is up to the player. flipped and was are only for undoing; moves
+  // from blindPath() and nextMove() leave them out, along with the card of a 'wf'.
   function solve(g, budget, wantPath) {
     const mode = g.mode === 3 ? 3 : 1;
     const found = (g.found || [0, 0, 0, 0]).slice();
@@ -27,19 +40,20 @@ function KSolverFactory(root) {
     const seen = new Set();
     let nodes = 0;
 
-    const canFound = c => found[suit(c)] === rank(c) - 1;
-    const canOn = (c, t) => red(c) !== red(t) && rank(t) === rank(c) + 1;
+    const canFound = c => found[suit(c)] === rank(c) - 1;   // can c go on its foundation now?
+    const canOn = (c, t) => red(c) !== red(t) && rank(t) === rank(c) + 1;   // can c go on card t?
     // safe to auto-play: aces/twos, or both opposite-colour foundations are high enough that nothing needs it
     const safe = c => {
       const r = rank(c); if (r <= 2) return true;
       const o = red(c) ? [2, 3] : [0, 1];
       return found[o[0]] >= r - 1 && found[o[1]] >= r - 1;
     };
+    // the position as a string; columns are sorted, because swapping two of them changes nothing
     const key = () => {
       const cs = cols.map((t, k) => down[k] + ':' + t.join(',')).sort().join('|');
       return found.join(',') + '#' + cs + '#' + T.join(',') + '@' + i;
     };
-    // talon positions reachable by drawing (with recycling): position p means waste top = T[p-1]
+    // the deck cards that can be reached by drawing, now or after turning the deck over: p means T[p-1] is on top
     const reach = () => {
       const out = new Set(), n = T.length; if (!n) return [];
       if (i > 0) out.add(i);
@@ -50,6 +64,7 @@ function KSolverFactory(root) {
 
     // apply / undo primitives (the search mutates one state in place)
     const undoLog = [];
+    // plays every safe card to the foundations, until there are none left
     function autoplay() {
       let moved = 0, again = true;
       while (again) {
@@ -65,6 +80,7 @@ function KSolverFactory(root) {
       }
       return moved;
     }
+    // takes moves back until the log is n long
     function undoTo(n) {
       while (undoLog.length > n) {
         const u = undoLog.pop();
@@ -74,8 +90,10 @@ function KSolverFactory(root) {
         else if (u[0] === 'wt') { const [, p, oldI, b] = u; T.splice(p - 1, 0, cols[b].pop()); i = oldI; }
       }
     }
+    // every card is on a foundation, or nothing is hidden and the deck is used up (the rest then plays itself)
     const won = () => found[0] + found[1] + found[2] + found[3] === 52 || (down.every(d => d === 0) && T.length === 0);
 
+    // Every move worth trying from here, best first: [priority, kind, ...]. Moves that achieve nothing are left out.
     function moves() {
       const m = [];
       // 1. tableau -> foundation
@@ -109,6 +127,7 @@ function KSolverFactory(root) {
       m.sort((x, y) => x[0] - y[0]);
       return m;
     }
+    // plays a move from moves(), and logs how to take it back
     function apply(mv) {
       const t = mv[1];
       if (t === 'tf') {
@@ -154,19 +173,21 @@ function KSolverFactory(root) {
     const { tab, stock } = layout(deck);
     return { tab, down: tab.map(t => t.length - 1), stock, waste: [], found: [0, 0, 0, 0], mode };
   }
-  function solveDeck(deck, mode, budget, wantPath) { return solve(start(deck, mode), budget, wantPath); }
+  function solveDeck(deck, mode, budget, wantPath) { return solve(start(deck, mode), budget, wantPath); }   // solve() for a fresh deal
 
-  // small deterministic PRNG for seeded (daily) shuffles
+  // a small random number generator: the same seed always gives the same numbers (0 to 1)
   function mulberry32(a) {
     return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
   }
+  // the shuffle that belongs to a seed
   function seededDeck(seed) {
     const r = mulberry32(seed), d = Array.from({ length: 52 }, (_, k) => k);
     for (let k = 51; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [d[k], d[j]] = [d[j], d[k]]; }
     return d;
   }
+  // turns text, such as a date, into a seed (32-bit FNV-1a)
   function hashStr(s) { let h = 2166136261; for (let k = 0; k < s.length; k++) { h ^= s.charCodeAt(k); h = Math.imul(h, 16777619); } return h >>> 0; }
-  // the daily deal: the first winnable seeded deck for this date and mode (same on every device)
+  // the daily deal: the first shuffle for this date and mode that solve() can win -> { deck, attempt }, or null
   function dailyDeck(dateStr, mode, budget) {
     for (let n = 0; n < 500; n++) {
       const d = seededDeck(hashStr(`awesome-${dateStr}-d${mode}-${n}`));
@@ -182,10 +203,11 @@ function KSolverFactory(root) {
   function blindPath(g) {
     const cols = g.tab.map(t => t.slice()), down = g.down.slice(), found = g.found.slice(), path = [];
     const st = g.stock.slice(), wa = g.waste.slice();
-    const top = a => a[a.length - 1];
-    const toF = c => found[suit(c)] === rank(c) - 1;
+    const top = a => a[a.length - 1];   // the playable card of a pile
+    const toF = c => found[suit(c)] === rank(c) - 1;   // can c go on its foundation?
+    // can c go on column b?
     const onto = (c, b) => { const u = cols[b]; return u.length ? (red(c) !== red(top(u)) && rank(top(u)) === rank(c) + 1) : rank(c) === 13; };
-    const flip = k => { if (cols[k].length && down[k] >= cols[k].length) down[k] = cols[k].length - 1; };
+    const flip = k => { if (cols[k].length && down[k] >= cols[k].length) down[k] = cols[k].length - 1; };   // turns up column k's top card if it's hidden
     let idle = 0;
     for (let guard = 0; guard < 4000; guard++) {
       if (found.every(f => f === 13)) return path;
@@ -216,6 +238,7 @@ function KSolverFactory(root) {
     }
     return null;
   }
+  // does that player win this deal? If so, it's one for Baby Mode
   const blindWin = (deck, mode) => !!blindPath(start(deck, mode));
 
   // For hints when no win is known: the next useful move in solve()'s format, or null if a full pass through the
@@ -223,6 +246,7 @@ function KSolverFactory(root) {
   // after another never goes in circles.
   function nextMove(g) {
     const { tab, down, found } = g, COLS = [0, 1, 2, 3, 4, 5, 6];
+    // the playable card of a pile; is c a king; can c go on its foundation; can c go on card t?
     const top = a => a[a.length - 1], king = c => rank(c) === 13, toF = c => found[suit(c)] === rank(c) - 1;
     const fits = (c, t) => red(c) !== red(t) && rank(t) === rank(c) + 1;
     // columns that card c can move to from column `from` (kings: the first empty one)
@@ -248,6 +272,7 @@ function KSolverFactory(root) {
     for (const [p, c] of deck) if (toF(c)) return ['wf', p]; else if ((b = spots(c)).length) return ['wt', p, null, b[0]];
     return null;
   }
+  // a random Baby Mode deal (about 1 shuffle in 9 will do in Draw 1, 1 in 50 in Draw 3), or null if none turns up
   function easyDeck(mode, tries) {
     for (let n = 0; n < (tries || 3000); n++) {
       const d = seededDeck((Math.random() * 4294967296) >>> 0);

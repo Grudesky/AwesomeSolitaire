@@ -1,17 +1,20 @@
 (() => {
 'use strict';
 
-// ---------- sprite map (2x coords in the 1024 card sheets) ----------
+// ---------- sprite map ----------
+// Where each picture starts in a card sheet, in pixels of the 1024-wide sheets. Cards are 88x128 there, twice their
+// size on the board. "back" = the card back, "deckholder" = the empty deck, "ph_*" = the faded aces on the foundations.
 const SPR = {"10s":[712,384],"jd":[0,512],"qh":[89,768],"6s":[356,384],"2d":[0,0],"8h":[534,256],"kh":[178,768],"ac":[267,640],"6d":[356,0],"3c":[89,128],"qc":[89,640],"jh":[0,768],"10h":[712,256],"2h":[0,256],"7c":[445,128],"kc":[178,640],"5s":[267,384],"7h":[445,256],"6h":[356,256],"9s":[623,384],"jc":[0,640],"2c":[0,128],"5d":[267,0],"9d":[623,0],"6c":[356,128],"as":[267,896],"4s":[178,384],"3s":[89,384],"deckholder":[890,0],"5h":[267,256],"qs":[89,896],"back":[801,0],"8s":[534,384],"ks":[178,896],"10d":[712,0],"4d":[178,0],"ph_ah":[356,768],"8d":[534,0],"5c":[267,128],"js":[0,896],"ph_ad":[356,512],"2s":[0,384],"ph_as":[356,896],"4h":[178,256],"9c":[623,128],"ad":[267,512],"7s":[445,384],"3d":[89,0],"ph_ac":[356,640],"9h":[623,256],"10c":[712,128],"qd":[89,512],"kd":[178,512],"7d":[445,0],"4c":[178,128],"ah":[267,768],"3h":[89,256],"8c":[534,128]};
-const SUITS = ['d', 'h', 's', 'c'];            // foundation order matches the faded-ace placeholders
+// A card is a number from 0 to 51: suit * 13 + rank - 1, with the suits in SUITS order.
+const SUITS = ['d', 'h', 's', 'c'];            // diamonds, hearts, spades, clubs: also the order of the foundations
 const RANKS = ['a','2','3','4','5','6','7','8','9','10','j','q','k'];
-const suitOf = c => Math.floor(c / 13);
-const rankOf = c => (c % 13) + 1;
-const isRed = c => suitOf(c) < 2;
-const sprName = c => RANKS[c % 13] + SUITS[suitOf(c)];
+const suitOf = c => Math.floor(c / 13);                  // 0-3, an index into SUITS
+const rankOf = c => (c % 13) + 1;                        // 1 (ace) to 13 (king)
+const isRed = c => suitOf(c) < 2;                        // diamonds and hearts
+const sprName = c => RANKS[c % 13] + SUITS[suitOf(c)];   // the card's name in SPR, e.g. "10s"
 
-// flavors: the original three, then ones made from your own pictures (tools/add_flavor.py). Those have a
-// portrait background picture that simply fills the screen.
+// flavors: the original three, then ones made from your own pictures (tools/add_flavor.py). Those are listed in
+// COVER_BG too, because their portrait background simply fills the screen.
 const FLAVORS = ['awesome', 'lofi', 'mundane', 'aurora', 'depths'];
 const COVER_BG = new Set(['aurora', 'depths']);
 // Picture flavors share Awesome's card sheet; only their card-back picture is stored (img/back-<id>.jpg) and
@@ -19,34 +22,43 @@ const COVER_BG = new Set(['aurora', 'depths']);
 const SHEET_OF = { aurora: 'awesome', depths: 'awesome' };
 const BACK_ART = { aurora: 'back-aurora.jpg', depths: 'back-depths.jpg' };
 
-const CW = 44, CH = 64;                          // logical card size (original 1x points)
-const colX = i => 3 + i * 45;
+const CW = 44, CH = 64;                          // card size in logical points (the original's 1x size)
+const colX = i => 3 + i * 45;                    // left edge of column i on the portrait board
 
 // ---------- persistence ----------
+// localStorage with JSON values and an "aws." prefix on every key.
 const LS = {
+  // the value saved under k, or d if it's missing or can't be read
   get(k, d) { try { const v = localStorage.getItem('aws.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  // saves v under k; fails quietly if storage is full or blocked, so the game still runs
   set(k, v) { try { localStorage.setItem('aws.' + k, JSON.stringify(v)); } catch (e) {} }
 };
-// new players start on Draw 3; anyone with saved settings keeps their choice
+// saved settings on top of the defaults (new players start on Draw 3)
 const settings = Object.assign({ flavor: 'awesome', mode: 3, autofinish: false, lefty: false, hires: true, sound: true, haptics: true, winnable: false, baby: false, stars: true }, LS.get('settings', {}));
 if (!FLAVORS.includes(settings.flavor)) settings.flavor = 'awesome';
 window.Sfx && (Sfx.enabled = settings.sound); window.Haptic && (Haptic.enabled = settings.haptics);
-// card sounds only play while the game is on screen (a background redeal from Settings stays silent)
+// sfx plays a sound and buzz a haptic pattern (sound.js). Card sounds only play while the game is on screen, so a
+// redeal in the background, from Settings, stays silent.
 const sfx = (n, o) => window.Sfx && (n === 'tap' || current === 'game') && Sfx.play(n, o), buzz = k => window.Haptic && Haptic.buzz(k);
-const HD = new Set(window.HD_FILES || []);
+const HD = new Set(window.HD_FILES || []);   // files that have a high-res copy (hdlist.js)
+// path of an image file: the high-res copy if that setting is on and there is one
 const IMG = f => (settings.hires && HD.has(f) ? 'img/hd/' : 'img/') + f;
-const saveSettings = () => LS.set('settings', settings);
+const saveSettings = () => LS.set('settings', settings);   // call after every settings change
+// empty stats for one draw mode
 const blankStats = () => ({ played: 0, won: 0, streak: 0, bestStreak: 0, bestTime: null, bestMoves: null, bestScore: 0 });
 let stats = LS.get('stats', null) || { 1: blankStats(), 3: blankStats() };
 
 // ---------- DOM ----------
-const $ = s => document.querySelector(s);
-const $$ = s => Array.from(document.querySelectorAll(s));
+const $ = s => document.querySelector(s);   // the first element matching a selector
+const $$ = s => Array.from(document.querySelectorAll(s));   // all of them, as an array
 const app = $('#app'), board = $('#board');
 // U = CSS px per logical point for the game board; menus/panels use their own scale (Um), set as --u on #app.
-// Landscape (phones turned sideways, tablets): a wider board with foundations and the deck in side columns.
+// H = the window's height in those points. LAND = landscape (phones turned sideways, tablets): a wider board (BW_LAND
+// points across instead of BW_PORTRAIT) with the foundations and the deck in side columns.
 let U = 1, H = 480, LAND = false;
 const BW_PORTRAIT = 320, BW_LAND = 484;
+// Works out everything that depends on the window size (portrait or landscape, both scales, the background, the effects
+// canvas) and redraws. Runs at start and on every resize.
 function sizeUp() {
   LAND = innerWidth > innerHeight * 1.15;
   const Um = Math.min(innerWidth / 320, innerHeight / 480);
@@ -56,35 +68,39 @@ function sizeUp() {
   app.style.setProperty('--mt', Math.max(0, (innerHeight / Um - 360) / 2 - 10));
   const gs = $('#game').style; gs.setProperty('--u', U + 'px'); gs.setProperty('--bw', LAND ? BW_LAND : BW_PORTRAIT);
   app.classList.toggle('land', LAND);
-  // game background: the original shows the 1024x960 texture at twice the screen width, anchored to the
-  // bottom-left (about 48 texels in). Taller screens scale it up just enough to still fill the height.
   sizeBg();
   const fx = $('#fx'); const dpr = devicePixelRatio || 1;
   fx.width = innerWidth * dpr; fx.height = innerHeight * dpr;
   render(true);
 }
 
+// Sizes the game background. The original shows its 1024x960 texture at twice the screen width, anchored to the
+// bottom-left (about 48 texels in); taller screens scale it up just enough to still fill the height.
 function sizeBg() {
   const gb = $('.game-bg');
-  if (Custom.bg || COVER_BG.has(settings.flavor)) { gb.style.backgroundSize = 'cover'; gb.style.backgroundPosition = 'center'; return; }   // your own picture fills the screen
+  if (Custom.bg || COVER_BG.has(settings.flavor)) { gb.style.backgroundSize = 'cover'; gb.style.backgroundPosition = 'center'; return; }   // a picture simply fills the screen
   const bw = Math.max(2 * innerWidth, innerHeight * 1024 / 960 + 0.06 * innerWidth);
   gb.style.backgroundSize = `${bw}px auto`; gb.style.backgroundPosition = `${(-bw * 48 / 1024).toFixed(1)}px 100%`;
 }
 
 // ---------- image buttons with pressed ("-on") art ----------
+// shows the art file `name`.png on a button
 function setBtnImg(el, name) { el.style.backgroundImage = `url(${IMG(name + '.png')})`; }
+// Makes an art button work: it shows its pressed art while held (data-img-on, or data-img + "-on"), and a tap plays a
+// sound, buzzes and calls onTap.
 function wireImgBtn(el, onTap) {
   const base = el.dataset.img, on = el.dataset.imgOn || base + '-on';
   if (base) setBtnImg(el, base);
   el.addEventListener('pointerdown', () => { if (base) setBtnImg(el, on); });
-  const up = () => { if (base) setBtnImg(el, base); };
+  const up = () => { if (base) setBtnImg(el, base); };   // released or slid off: back to the normal art
   el.addEventListener('pointerup', up); el.addEventListener('pointerleave', up); el.addEventListener('pointercancel', up);
   el.addEventListener('click', e => { sfx('tap'); buzz('tap'); onTap(e); });
 }
 
 // ---------- screens ----------
-let current = 'menu';
-let turning = false;
+let current = 'menu';   // id of the screen that's showing
+let turning = false;   // true while one screen turns into another
+// switches to a screen at once, refreshing the ones whose contents change
 function activate(id) {
   $$('.screen').forEach(s => s.classList.toggle('active', s.id === id));
   current = id;
@@ -92,8 +108,9 @@ function activate(id) {
   if (id === 'stats') renderStats();
   if (id === 'settings') renderSettings();
 }
-// turn: the original's 3D card-turn between the menu and the game (old screen turns edge-on, new one turns in)
-let queuedShow = null;
+let queuedShow = null;       // the latest show() asked for during a turn; it runs when the turn ends
+// Goes to a screen, then calls `then`. `turn` uses the original's 3D card-turn: the old screen turns edge-on, then the
+// new one turns in from there.
 function show(id, turn, then) {
   if (turning) { queuedShow = [id, turn, then]; return; }      // finish the current turn first; latest request wins
   const from = $('#' + current);
@@ -101,11 +118,11 @@ function show(id, turn, then) {
   turning = true;
   const P = 'perspective(1100px) ';
   from.animate([{ transform: P + 'rotateY(0deg)' }, { transform: P + 'rotateY(88deg)', filter: 'brightness(.35)' }],
-               { duration: 240, easing: 'ease-in', fill: 'forwards' }).onfinish = e => {
+               { duration: 240, easing: 'ease-in', fill: 'forwards' }).onfinish = e => {   // edge-on: swap screens
     activate(id); e.target.cancel();
     const to = $('#' + id);
     to.animate([{ transform: P + 'rotateY(-88deg)', filter: 'brightness(.35)' }, { transform: P + 'rotateY(0deg)', filter: 'brightness(1)' }],
-               { duration: 320, easing: 'ease-out' }).onfinish = () => {
+               { duration: 320, easing: 'ease-out' }).onfinish = () => {      // facing us: done
       turning = false; then && then();
       if (queuedShow) { const q = queuedShow; queuedShow = null; show(...q); }
     };
@@ -113,6 +130,8 @@ function show(id, turn, then) {
 }
 
 // ---------- theme ----------
+// Applies the flavor, high-res and stars settings: the background, card sheet, card back, button art and the menu's
+// spinning card.
 function applyTheme() {
   const f = settings.flavor;
   app.classList.toggle('hd', !!settings.hires);
@@ -123,7 +142,7 @@ function applyTheme() {
   $$('img').forEach(im => { const src = im.getAttribute('src') || ''; if (/^img\//.test(src)) im.src = IMG(src.replace(/^img\/(hd\/)?/, '')); });
   $$('[data-img]').forEach(el => setBtnImg(el, el.dataset.img));
   const mc = $('.menu-card-inner');
-  // card back at (801,0) in a 1024 sheet; card is 88 wide at 2x -> scale sheet so 88px == 100% width
+  // the menu card shows the card back, at (801,0) in the 1024 sheet: scale the sheet so its 88px fill the card's width
   mc.style.backgroundSize = `${1024 / 88 * 100}% ${1024 / 128 * 100}%`;
   mc.style.backgroundPosition = `${801 / (1024 - 88) * 100}% 0%`;
   // A flavor with its own sheet goes up right away. With a back picture (Custom Card Back, else the flavor's
@@ -135,7 +154,8 @@ function applyTheme() {
   const want = sheetWant = plain + '#' + (Custom.back ? 'custom' + Custom.v : art);
   sheetWithBack(plain, art, want).then(u => { if (sheetWant === want) useSheet(u); });
 }
-let sheetWant = null;
+let sheetWant = null;   // the sheet applyTheme() last asked for; a patched copy that finishes late is dropped if it's no longer this one
+// puts a card sheet (path or blob URL) on every card, the menu card and the win animation
 function useSheet(u) {
   const sheet = `url(${u})`;
   app.style.setProperty('--sheet', sheet);
@@ -143,19 +163,21 @@ function useSheet(u) {
   $('.menu-card-inner').style.backgroundImage = sheet;
   cardSheet.src = u;
 }
-const cardSheet = new Image();
+const cardSheet = new Image();   // the current sheet as an image, for drawing cards on the win animation's canvas
 
 // ---------- custom art (a picture from the phone, cropped in the app) ----------
 // Stored on their own (not in settings), so backups stay small: the inside of the card back as a JPEG, and the
 // game background as a JPEG cropped to the screen's shape.
+// v goes up with every change, so sheets patched with an old picture aren't reused.
 const Custom = { back: LS.get('customBack', null), bg: LS.get('customBg', null), v: 0 };
-const sheetCache = {};
-// Copies the card sheet with a picture painted inside the card back's cream border (kept from the flavor).
+const sheetCache = {};   // patched sheets made so far, by key
+// Copies card sheet `plain` with picture `art` painted inside the card back's cream border, which stays the flavor's.
+// -> a promise for the copy's URL, or for the plain sheet if the copy can't be made. Remembered under `key`.
 function sheetWithBack(plain, art, key) {
   if (sheetCache[key]) return sheetCache[key];
   return sheetCache[key] = new Promise(res => {
     const a = new Image(), b = new Image(); let n = 0;
-    const done = () => {
+    const done = () => {   // runs as each picture loads; does the work once both are in
       if (++n < 2) return;
       try {
         const c = document.createElement('canvas'); c.width = a.naturalWidth; c.height = a.naturalHeight;
@@ -169,10 +191,11 @@ function sheetWithBack(plain, art, key) {
         c.toBlob(bl => res(bl ? URL.createObjectURL(bl) : plain), 'image/png');
       } catch (e) { res(plain); }     // e.g. a page opened from file:// can't read canvases back
     };
-    a.onload = b.onload = done; a.onerror = b.onerror = () => res(plain);
+    a.onload = b.onload = done; a.onerror = b.onerror = () => res(plain);   // a picture is missing: use the plain sheet
     a.src = plain; b.src = art;
   });
 }
+// Saves a custom 'back' or 'bg' picture and shows it (null removes it). -> false if there's no room to store it.
 function setCustom(kind, dataUrl) {
   const key = kind === 'back' ? 'customBack' : 'customBg';
   try {
@@ -182,36 +205,44 @@ function setCustom(kind, dataUrl) {
   applyTheme(); renderSettings();
   return true;
 }
+// sets the status line under the custom art settings
 function customNote(t) { $('#custom-note').textContent = t || ''; }
 
 // Picks an image (the Android wrapper answers the file input with the system picker) and opens the cropper.
 function pickCustom(kind) {
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
-  inp.onchange = () => { const f = inp.files && inp.files[0]; if (f) openCropper(kind, f); };
+  inp.onchange = () => { const f = inp.files && inp.files[0]; if (f) openCropper(kind, f); };   // a picture was chosen
   inp.click();
 }
-// Crop: the frame has the card back's shape (inside the border) or the screen's shape; drag to move, pinch or
-// scroll to zoom. The picture always covers the frame.
+// The crop screen. Its frame has the shape of the card back (inside the border) or of the screen; drag to move the
+// picture, pinch or scroll to zoom. The picture always covers the frame.
+//   s = CSS px per picture px, (cx, cy) = the picture point at the frame's center, fw x fh = the frame in CSS px,
+//   ptrs = fingers that are down, pinch = distance and midpoint of the last two-finger move
 const Crop = { kind: null, img: null, url: null, s: 1, cx: 0, cy: 0, fw: 0, fh: 0, ptrs: new Map(), pinch: null };
+// opens the crop screen on a picture file
 function openCropper(kind, file) {
   closeCropper();
   const img = new Image(); Crop.url = URL.createObjectURL(file);
-  img.onload = () => {
+  img.onload = () => {   // ready: show it, centered
     Crop.kind = kind; Crop.img = img;
     $('#crop-title').textContent = kind === 'back' ? 'Custom Card Back' : 'Custom Background';
     const el = $('#crop-img'); el.src = Crop.url;
     $('#cropper').classList.remove('hidden');
     layoutCropper(true);
   };
+  // not something this browser can show (a HEIC on an old phone, a renamed file)
   img.onerror = () => { customNote("That file couldn't be opened as a picture."); URL.revokeObjectURL(Crop.url); Crop.url = null; };
   img.src = Crop.url;
 }
+// hides the crop screen and frees the picture
 function closeCropper() {
   $('#cropper').classList.add('hidden');
   if (Crop.url) URL.revokeObjectURL(Crop.url);
   Object.assign(Crop, { kind: null, img: null, url: null, pinch: null }); Crop.ptrs.clear();
 }
+// the frame's shape (width / height): the inside of the card back, or the screen
 function cropAspect() { return Crop.kind === 'back' ? 78 / 117.6 : innerWidth / innerHeight; }
+// fits the frame in the view with some space around it; `reset` also centers the picture at its smallest size
 function layoutCropper(reset) {
   if (!Crop.img) return;
   const view = $('.crop-view').getBoundingClientRect(), A = cropAspect();
@@ -225,6 +256,7 @@ function layoutCropper(reset) {
   if (reset) { Crop.s = Math.max(fw / iw, fh / ih); Crop.cx = iw / 2; Crop.cy = ih / 2; }
   drawCropper();
 }
+// Moves the picture into place, after limiting the zoom (1x to 8x) and position so it still covers the frame.
 function drawCropper() {
   const iw = Crop.img.naturalWidth, ih = Crop.img.naturalHeight, min = Math.max(Crop.fw / iw, Crop.fh / ih);
   Crop.s = Math.max(min, Math.min(min * 8, Crop.s));
@@ -236,13 +268,15 @@ function drawCropper() {
   st.width = iw + 'px'; st.height = ih + 'px';
   st.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) scale(${Crop.s})`;
 }
-function cropZoom(f, px, py) {          // zoom by f around a point on screen (defaults to the frame center)
+// zooms by a factor of f around a point on screen (the frame's center if none is given)
+function cropZoom(f, px, py) {
   const view = $('.crop-view').getBoundingClientRect();
   const ox = (px == null ? view.width / 2 : px - view.left) - view.width / 2, oy = (py == null ? view.height / 2 : py - view.top) - view.height / 2;
   const ix = Crop.cx + ox / Crop.s, iy = Crop.cy + oy / Crop.s;    // picture point under the fingers stays put
   Crop.s *= f; Crop.cx = ix - ox / Crop.s; Crop.cy = iy - oy / Crop.s;
   drawCropper();
 }
+// "Use": cuts out what's inside the frame, then saves and applies it as a JPEG
 function finishCrop() {
   const kind = Crop.kind, img = Crop.img; if (!img) return;
   const sw = Crop.fw / Crop.s, sh = Crop.fh / Crop.s, sx = Crop.cx - sw / 2, sy = Crop.cy - sh / 2;
@@ -258,6 +292,7 @@ function finishCrop() {
   if (!url) { customNote("Couldn't read that picture."); return; }
   if (setCustom(kind, url)) customNote(kind === 'back' ? 'Card back updated.' : 'Background updated.');
 }
+// connects dragging, pinching, scrolling and the buttons on the crop screen
 function wireCropper() {
   const view = $('.crop-view'), pts = Crop.ptrs;
   view.addEventListener('pointerdown', e => { view.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); Crop.pinch = null; });
@@ -272,7 +307,7 @@ function wireCropper() {
     }
     Crop.pinch = { d, mx, my };
   });
-  const up = e => { pts.delete(e.pointerId); Crop.pinch = null; };
+  const up = e => { pts.delete(e.pointerId); Crop.pinch = null; };   // a finger lifted: the rest start a new drag or pinch
   view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up);
   view.addEventListener('wheel', e => { e.preventDefault(); cropZoom(Math.exp(-e.deltaY / 400), e.clientX, e.clientY); }, { passive: false });
   $('#crop-cancel').addEventListener('click', () => { sfx('tap'); closeCropper(); });
@@ -281,10 +316,18 @@ function wireCropper() {
 }
 
 // ---------- game state ----------
-let S = null;          // current game
-let undoStack = [];
+// S is the game on the table (null if none has been dealt yet). It's plain data, saved as JSON after every move:
+//   stock, waste, found (4 foundations), tab (7 columns): piles of cards, the last one on top
+//   up[card]: is it face-up?      fan: how many waste cards are spread out
+//   moves, time (seconds), score      run, runsHit, mult, x2Runs, earned: scoring, see scoreMove()
+//   deck: the shuffle it was dealt from      mode: draw 1 or 3      daily: the date, for a daily deal
+//   started: a move has been made      won      verified: the deal was proven winnable
+//   restarted, debug: how it was dealt (Restart Deal, Debug Win)      seed: varies the tilt of the waste cards
+let S = null;
+let undoStack = [];    // S before each move, as strings (the last 300)
 let timerId = null;
 
+// a fair random shuffle of the 52 cards
 function newDeck() {
   const d = Array.from({ length: 52 }, (_, i) => i);
   const r = new Uint32Array(52); crypto.getRandomValues(r);
@@ -292,13 +335,18 @@ function newDeck() {
   return d;
 }
 
-// ---------- solver (Web Worker): winnable deals, the daily deal, and hints ----------
+// ---------- solver (Web Worker): winnable, Baby Mode and daily deals, and hints ----------
+// Runs solver.js in a worker so a long search never freezes the game (or on the page, if workers aren't allowed).
 const Solver = (() => {
-  let worker = null, seq = 0; const pending = {};
+  let worker = null, seq = 0; const pending = {};      // pending: request id -> the function waiting for its answer
+  // The jobs the solver can do, given KSolver. Copied into the worker as source code, so it can't use anything else here.
   const ops = K => ({
+    // a random deal it can win, or { deck: null } if it can't prove any of 400
     winnable: ([mode, budget]) => { for (let n = 0; n < 400; n++) {
       const d = K.seededDeck(crypto.getRandomValues(new Uint32Array(1))[0]); if (K.solveDeck(d, mode, budget)) return { deck: d }; } return { deck: null }; },
+    // the daily deal for a date
     daily: ([date, mode, budget]) => ({ result: K.dailyDeck(date, mode, budget) }),
+    // a Baby Mode deal
     easy: ([mode]) => K.easyDeck(mode),
     // a winning line if one turns up (the Baby Mode player's, else the solver's), otherwise just the next useful move
     hint: ([g, budget]) => {
@@ -306,18 +354,19 @@ const Solver = (() => {
       return { path: path || (next ? [next] : null), wins: !!path };
     },
   });
+  // the worker, started the first time it's needed; false if it can't be
   function get() {
     if (worker !== null) return worker;
     try {
       const src = `${KSolverFactory.toString()}\nconst K = KSolverFactory(self);\nconst ops = (${ops.toString()})(K);\n` +
         `onmessage = e => { try { postMessage({ id: e.data.id, r: ops[e.data.op](e.data.args) }); } catch (err) { postMessage({ id: e.data.id, error: String(err) }); } };`;
       worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
-      worker.onmessage = e => {
+      worker.onmessage = e => {   // an answer: pass it on (null if that job failed)
         const f = pending[e.data.id]; delete pending[e.data.id];
         if (e.data.error) console.error('Solver operation failed:', e.data.error);
         if (f) f(e.data.error ? null : e.data.r);
       };
-      worker.onerror = e => {
+      worker.onerror = e => {   // the worker itself broke: fail everything waiting, and start a new one next time
         console.error('Solver worker failed:', e.message);
         worker.terminate(); worker = null;
         Object.keys(pending).forEach(id => { const f = pending[id]; delete pending[id]; f(null); });
@@ -325,6 +374,7 @@ const Solver = (() => {
     } catch (e) { console.error('Could not start solver worker:', e); worker = false; }
     return worker;
   }
+  // runs one job -> a promise for its result, or for null if it failed
   function run(op, args) {
     return new Promise(res => {
       const w = get();
@@ -339,8 +389,11 @@ const Solver = (() => {
   }
   return { run };
 })();
+// How many search steps the solver gets before it gives up on a deal. Don't change DAILY_BUDGET lightly: it affects
+// which deal a date gets, so phones on different versions would get different daily deals.
 const WIN_BUDGET = 60000, DAILY_BUDGET = 100000, HINT_BUDGET = WIN_BUDGET;
-// These normal and Baby Mode deals are verified for both draw modes in the regression tests.
+// Backup deals for when the solver fails. All are winnable in both draw modes, and the easy ones suit Baby Mode too
+// (tests/verified-deals-hints.test.js checks them).
 const recoveryDeals = {
   winnable: [
     [24,44,23,10,43,31,50,41,6,29,35,22,40,34,11,3,49,33,8,14,4,27,45,38,30,7,21,16,12,1,36,37,25,47,2,17,39,9,15,5,20,19,42,18,51,28,13,46,48,26,0,32],
@@ -355,15 +408,20 @@ const recoveryDeals = {
     [30,13,23,0,28,41,18,48,35,12,42,2,16,9,24,36,19,10,38,4,14,47,33,44,7,51,32,5,43,45,46,20,39,37,3,25,29,26,8,15,40,31,22,49,21,27,17,6,1,34,50,11],
   ],
 };
+// One of the backup deals, with its suits swapped at random (hearts with diamonds, spades with clubs, red with black),
+// which keeps it winnable. Pass your own `random` to get a predictable pick.
 function recoveryDeal(kind, random = Math.random) {
   const decks = recoveryDeals[kind], deck = decks[Math.floor(random() * decks.length)];
   const red = random() < .5 ? [0, 1] : [1, 0], black = random() < .5 ? [2, 3] : [3, 2];
   const suits = random() < .5 ? red.concat(black) : black.concat(red);
   return deck.map(c => suits[(c / 13) | 0] * 13 + c % 13);
 }
-// the next deal is worked out in the background so New Game is instant; kind = 'winnable' or 'easy' (Baby Mode)
-const prefetch = {}, suspendPrefetch = {};
+// The next solved deal is worked out in the background, so New Game is instant. kind = 'winnable' or 'easy' (Baby Mode).
+const prefetch = {}, suspendPrefetch = {};     // by kind + mode: the promised deal; and whether to stop trying after a failure
+// starts on the next deal, unless one is already waiting
 function prefetchDeal(kind, mode) { const k = kind + mode; if (!prefetch[k] && !suspendPrefetch[k]) prefetch[k] = Solver.run(kind, kind === 'easy' ? [mode] : [mode, WIN_BUDGET]); }
+// The next solved deal; also starts on the one after it. A search that finds nothing is tried once more. After that, or
+// if the solver fails, it's a backup deal.
 async function takeDeal(kind, mode) {
   const k = kind + mode;
   delete suspendPrefetch[k];
@@ -381,9 +439,14 @@ async function takeDeal(kind, mode) {
   prefetchDeal(kind, mode);   // have the next one ready
   return result;
 }
+// gets a deal ready for whichever setting is on (Baby Mode comes before Winnable)
 const prefetchWinnable = mode => prefetchDeal(settings.baby ? 'easy' : 'winnable', mode);
+// does New Game have to deal something that's known to be winnable?
 const wantsSolvedDeal = () => settings.baby || settings.winnable;
+// today's date where the player is, as YYYY-MM-DD
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+// The daily deal for a date, remembered once it's been found. If the search comes up empty, the date picks a backup deal,
+// so every device still gets the same one. null if the solver keeps failing.
 async function dailyDeck(date, mode) {
   const key = `daily.${date}.d${mode}`, cached = LS.get(key, null);
   if (cached) return cached;
@@ -393,27 +456,29 @@ async function dailyDeck(date, mode) {
   let deck = response.result && response.result.deck;
   if (!deck) {
     let n = 0;
-    const random = () => window.KSolver.hashStr(`recovery-${n++}-${date}-d${mode}`) / 4294967296;
+    const random = () => window.KSolver.hashStr(`recovery-${n++}-${date}-d${mode}`) / 4294967296;   // the same "random" numbers on every device
     deck = recoveryDeal('winnable', random);
     console.warn('Daily search exhausted; using a deterministic preverified recovery deal:', date, mode);
   }
   LS.set(key, deck);
   return deck;
 }
-let dealPending = false;
-// kind: 'new' (random, or proven-winnable if that setting is on), 'restart' (same shuffle), 'daily'
-// Debug Win: a deal that plays itself out. Columns hold A-7 of each suit in order (tap the top card, the next
-// one up is uncovered), and the deck hands out 8-K in foundation order, arranged so the card on top of the
-// waste is always the one to play in Draw 1 or Draw 3.
+let dealPending = false;   // true while newGame() waits for a deal
+// Debug Win (not the solver's easyDeck, which is for Baby Mode): a deal that plays itself out. Columns hold A-7 of each
+// suit in order (tap the top card and the next one up is uncovered), and the deck hands out 8-K in foundation order,
+// arranged so the card on top of the waste is always the one to play in Draw 1 or Draw 3.
 function easyDeck(mode) {
-  const C = (suit, rank) => suit * 13 + rank - 1;                     // suits: 0 d, 1 h, 2 s, 3 c
-  const run = (suit, lo, hi) => { const r = []; for (let k = hi; k >= lo; k--) r.push(C(suit, k)); return r; };  // bottom -> top
+  const C = (suit, rank) => suit * 13 + rank - 1;                     // a card from its suit (0 d, 1 h, 2 s, 3 c) and rank
+  const run = (suit, lo, hi) => { const r = []; for (let k = hi; k >= lo; k--) r.push(C(suit, k)); return r; };  // hi down to lo, bottom -> top
   const tab = [[C(1, 7)], [C(2, 7), C(2, 6)], [C(3, 7), C(3, 6), C(3, 5)], run(3, 1, 4), run(2, 1, 5), run(1, 1, 6), run(0, 1, 7)];
   const draw = []; for (let r = 8; r <= 13; r++) for (let su = 0; su < 4; su++) draw.push(C(su, r));
   if (mode === 3) for (let i = 0; i < draw.length; i += 3) draw.splice(i, 3, ...draw.slice(i, i + 3).reverse());
   const pops = []; for (let i = 0; i < 7; i++) for (let j = i; j < 7; j++) pops.push(tab[j][i]);
   return draw.slice().reverse().concat(pops.reverse());
 }
+// Deals a new game. kind: 'new' (random, unless Debug Win, Baby Mode or Winnable is on, checked in that order),
+// 'restart' (the same cards again) or 'daily'. -> true once it's dealt; false if it couldn't be, which leaves the current
+// game as it was. Does nothing if a deal is already on its way.
 async function newGame(kind) {
   if (dealPending) return; dealPending = true;
   let deck = null, daily = null, mode = settings.mode, debug = false, verified = false, required = false;
@@ -441,6 +506,7 @@ async function newGame(kind) {
   return true;
 }
 
+// Puts a new game on the table from a shuffle (a random one if deckIn is empty), saves it and plays the deal animation.
 function deal(deckIn, daily, mode, verified) {
   stopFx();
   const deck = deckIn ? deckIn.slice() : newDeck();
@@ -456,9 +522,10 @@ function deal(deckIn, daily, mode, verified) {
   if (wantsSolvedDeal()) prefetchWinnable(S.mode);
 }
 
-const snap = () => JSON.stringify(S);
-function save() { LS.set('game', S); }
+const snap = () => JSON.stringify(S);   // the whole game as a string, for undo
+function save() { LS.set('game', S); }   // so the game survives Android closing the app
 
+// the first move turns a deal into a game that counts as played (except Debug Win games)
 function markStarted() {
   if (!S.started) {
     S.started = true;
@@ -467,13 +534,14 @@ function markStarted() {
   }
 }
 
+// the game clock: runs only while the game is on screen, and saves every 5 seconds
 function startTimer() {
   clearInterval(timerId);
   timerId = setInterval(() => {
     if (current === 'game' && S && S.started && !S.won && !document.hidden) { S.time++; if (S.time % 5 === 0) save(); }
   }, 1000);
 }
-function fmtTime(t) { return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
+function fmtTime(t) { return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }   // seconds -> m:ss
 // ---------- score, streaks & callouts ----------
 // Rules reconstructed from a screen recording of the original (exact formulas weren't visible):
 //   card from the waste onto the board 10,000 · onto a foundation 15,000 · board to board 2,000
@@ -483,12 +551,14 @@ function fmtTime(t) { return Math.floor(t / 60) + ':' + String(t % 60).padStart(
 //   moving 3+ cards at once +12,000 -> "Solid" · a foundation play that uncovers a card +40,000 -> "Cunning!"
 //   every second 3-in-a-row run turns on x2 ("Hot Streak!") for the rest of that run and the next one
 let shownScore = 0, scoreAnim = 0;
-const money = v => '$ ' + Math.round(v).toLocaleString('en-US');
+const money = v => '$ ' + Math.round(v).toLocaleString('en-US');   // $ 12,000
+// sets the score multiplier, and shows the x2 badge while it's on
 function setMult(m) {
   if (S) S.mult = m;
   $('#x2').classList.toggle('hidden', m < 2);
   $('#score').classList.toggle('x2', m > 1);
 }
+// Scores a move by the rules above and queues its callouts. info: see commit(); reveals: how many cards it uncovered.
 function scoreMove(info, reveals) {
   const k = info.kind;
   S.run = S.run || 0; S.runsHit = S.runsHit || 0; S.mult = S.mult || 1;
@@ -501,7 +571,7 @@ function scoreMove(info, reveals) {
   // each card can only earn move / foundation points once, so shuffling a card back and forth (or on and
   // off a foundation) never builds score
   S.earned = S.earned || {};
-  const once = key => (S.earned[key] ? false : (S.earned[key] = true));
+  const once = key => (S.earned[key] ? false : (S.earned[key] = true));   // true the first time only
   if (k === 'waste') {
     S.run++;
     pts += 10000;
@@ -520,29 +590,33 @@ function scoreMove(info, reveals) {
   if (hot) { setMult(2); S.x2Runs = 2; sparkleBurst(); }
   calls.forEach(t => callout(t));
 }
+// adds points, times the multiplier
 function addPoints(pts) {
   S.score = Math.max(0, (S.score || 0) + (pts > 0 ? pts * (S.mult || 1) : pts));
 }
+// counts the score on screen up to the real one (`instant` jumps straight to it)
 function updateHud(instant) {
   const target = S.score || 0;
   cancelAnimationFrame(scoreAnim);
   const el = $('#score');
-  const paint = v => { el.textContent = money(v); el.classList.toggle('zero', v <= 0); };
+  const paint = v => { el.textContent = money(v); el.classList.toggle('zero', v <= 0); };   // writes one value
   if (instant || Math.abs(target - shownScore) < 1) { shownScore = target; paint(target); return; }
   const from = shownScore, t0 = performance.now();
+  // one frame of the count-up
   const step = t => { const k = Math.min(1, (t - t0) / 450); shownScore = from + (target - from) * (1 - Math.pow(1 - k, 3)); paint(shownScore); if (k < 1) scoreAnim = requestAnimationFrame(step); };
   scoreAnim = requestAnimationFrame(step);
 }
 
-// callouts: text rises from the bar while the rainbow "colorFlare" sprite sweeps in behind it
+// Callouts: text rises from the bar while the rainbow "colorFlare" sprite sweeps in behind it.
 const calloutQ = []; let calloutBusy = false;
-// Callouts queue up; ones that would be stale by the time they show are dropped (at most 2 waiting),
-// except important ones (suits, Winner!, the score, which carry the win show) that always play.
+// Queues a callout; onStart runs when it appears. At most 2 ordinary ones wait (the oldest is dropped), so none is stale
+// by the time it shows. Important ones (finished suits, Winner!, the score) always play: they carry the win show.
 function callout(text, onStart, important) {
   if (!important && !onStart) { const waiting = calloutQ.filter(q => !q[2]); if (waiting.length >= 2) calloutQ.splice(calloutQ.indexOf(waiting[0]), 1); }
   calloutQ.push([text, onStart, important || !!onStart]);
   if (!calloutBusy) nextCallout();
 }
+// shows the next callout in the queue, and comes back for another 1.5 seconds later
 function nextCallout() {
   const item = calloutQ.shift(); if (!item) { calloutBusy = false; return; }
   const [text, onStart] = item;
@@ -560,24 +634,26 @@ function nextCallout() {
               { opacity: 1, offset: .72 }, { opacity: 0 }], { duration: 2000, easing: 'ease-out' });
 }
 
-// Hot Streak sparkles: glowing white / pink / cyan particles burst from the score and drift up and right
+// Sparkles: glowing particles for the Hot Streak, the x2 badge, freshly uncovered cards and the win.
 let sparkRAF = 0; const sparks = [];
 const sparkImg = new Image(); sparkImg.src = 'img/particle-64.png';
 const glowImg = new Image(); glowImg.src = 'img/star-64.png';
 const SPARK_COLORS = [[255, 255, 255], [255, 120, 220], [120, 235, 255], [255, 255, 255]];
 const tinted = {};
+// the soft glow picture in a color, made once per color
 function tintedGlow(rgb) {
   const key = rgb.join(); if (tinted[key]) return tinted[key];
   const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
   x.drawImage(glowImg, 0, 0); x.globalCompositeOperation = 'source-atop'; x.fillStyle = `rgb(${key})`; x.fillRect(0, 0, 64, 64);
   return (tinted[key] = c);
 }
-// ---- sparkle particles (drawn on #sparks). Each particle: x/y/vx/vy in device px, life/max seconds,
-// optional path(t) it follows (with a small orbit) until `release`, then flies free.
+// Animates the sparkles (on the #sparks canvas) until the last one is gone. Each one has x/y/vx/vy in device px, its age
+// and lifespan in seconds (life, max), and maybe a path(t) it circles along until `release`, when it flies free.
 function ensureSparkLoop() {
   if (sparkRAF) return;
   const cv = $('#sparks'), dpr = devicePixelRatio || 1;
   let last = performance.now();
+  // one frame: moves, fades and draws every sparkle
   const step = t => {
     const dt = Math.min(.05, (t - last) / 1000); last = t;
     const ctx = cv.getContext('2d'); ctx.clearRect(0, 0, cv.width, cv.height);
@@ -605,12 +681,15 @@ function ensureSparkLoop() {
   };
   sparkRAF = requestAnimationFrame(step);
 }
+// fits the sparkle canvas to the window, but not mid-sparkle unless it has to: resizing a canvas wipes it
 function sizeSparks() {
   const cv = $('#sparks'), dpr = devicePixelRatio || 1;
   if (!sparks.length || cv.width !== Math.round(innerWidth * dpr)) { cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; }
 }
-// spawn sparkles around a point (screen CSS px). opts: n, sx/sy spread, speed, dir (radians, spread `fan`),
-// life, size, colors, delay
+// Adds o.n sparkles around a point (screen CSS px, scattered over sx x sy). [min, max] ranges: speed and size in logical
+// points, life in seconds. dir: which way they fly, in radians, give or take half of `fan`. delay: they appear over this
+// many seconds. colors: used in turn. Optional: rise (extra lift), drag (how much speed they keep per second), halo (glow
+// strength), hot (extra bright), normal (ordinary blending, for sparkles on top of cards).
 function spawnSparks(cx, cy, o) {
   sizeSparks(); const dpr = devicePixelRatio || 1;
   for (let i = 0; i < o.n; i++) {
@@ -622,13 +701,14 @@ function spawnSparks(cx, cy, o) {
   }
   ensureSparkLoop();
 }
+// where the x2 badge is, in screen CSS px
 const badgePos = () => { const left = (innerWidth - 320 * U) / 2; return { x: left + 16 * U, y: innerHeight - 24 * U }; };
 // Hot Streak, as in the original: a dense, blazing cluster forms at the x2 badge and sweeps up and right
 // along the rainbow for ~3s, then bursts into a wide field of twinkling sparkles that lingers ~8s
 function sparkleBurst() {
   sizeSparks(); const dpr = devicePixelRatio || 1;
   const B = badgePos(), E = { x: B.x + 135 * U, y: B.y - 150 * U }, T = 2.9;
-  const path = t => { const k = 1 - Math.pow(1 - Math.min(1, t / T), 2.2);
+  const path = t => { const k = 1 - Math.pow(1 - Math.min(1, t / T), 2.2);   // where the cluster is after t seconds
     return { x: B.x + (E.x - B.x) * k, y: B.y + (E.y - B.y) * k - Math.sin(k * Math.PI) * 18 * U }; };
   const COLS = [[255, 255, 255], [255, 255, 255], [255, 120, 220], [120, 235, 255], [255, 255, 255], [255, 170, 240]];
   for (let i = 0; i < 52; i++) {
@@ -664,8 +744,9 @@ function flipGlint(c) {
 }
 
 // ---------- rules ----------
-const top = a => a[a.length - 1];
-function canFound(c, fi) { return suitOf(c) === fi && rankOf(c) === S.found[fi].length + 1; }
+const top = a => a[a.length - 1];   // the playable card of a pile
+function canFound(c, fi) { return suitOf(c) === fi && rankOf(c) === S.found[fi].length + 1; }   // can card c go on foundation fi now?
+// can card c go on column ti? An empty column only takes a king
 function canTab(c, ti) {
   const t = S.tab[ti];
   if (!t.length) return rankOf(c) === 13;
@@ -673,14 +754,15 @@ function canTab(c, ti) {
   return S.up[tc] && isRed(tc) !== isRed(c) && rankOf(tc) === rankOf(c) + 1;
 }
 
-// src: {pile:'tab'|'waste'|'found', i, j}  -> cards being moved
+// A move goes from src to dst, both { pile: 'tab' | 'waste' | 'found', i: which one, j: position in the column (src) }.
+// cardsAt gives the cards a move from src would take.
 function cardsAt(src) {
   if (src.pile === 'tab') return S.tab[src.i].slice(src.j);
   if (src.pile === 'waste') return S.waste.length ? [top(S.waste)] : [];
   if (src.pile === 'found') return S.found[src.i].length ? [top(S.found[src.i])] : [];
   return [];
 }
-function legal(src, dst) {
+function legal(src, dst) {   // do the rules allow it?
   const cards = cardsAt(src); if (!cards.length) return false;
   if (dst.pile === src.pile && dst.i === src.i) return false;
   if (dst.pile === 'found') return cards.length === 1 && canFound(cards[0], dst.i);
@@ -689,7 +771,10 @@ function legal(src, dst) {
 }
 
 const SUIT_NAMES = ['Diamonds', 'Hearts', 'Spades', 'Clubs'];
+// calls out a suit when its foundation is finished (lens: the foundations' sizes before the move)
 function suitsCompleted(lens) { S.found.forEach((f, i) => { if (f.length === 13 && lens[i] < 13) callout(`${SUIT_NAMES[i]} complete!`, null, true); }); }
+// Makes a move: fn moves the cards, then everything that follows from it happens here (uncovering cards, scoring, undo,
+// saving, sound). info: { kind: 'draw' | 'recycle' | 'waste' | 'tabtab' | 'tofound' | 'fromfound', card, count, toFound }.
 function commit(fn, info) {
   const before = snap(), lens = S.found.map(f => f.length);
   fn();
@@ -708,6 +793,7 @@ function commit(fn, info) {
   afterMove();
 }
 
+// moves cards from one pile to another; check legal() first
 function doMove(src, dst) {
   commit(() => {
     let cards;
@@ -720,6 +806,7 @@ function doMove(src, dst) {
        toFound: dst.pile === 'found', count: src.pile === 'tab' ? S.tab[src.i].length - src.j : 1, card: cardsAt(src)[0] });
 }
 
+// draws 1 or 3 cards, or turns the waste over into a new deck when the deck is empty
 function tapStock() {
   if (!S.stock.length && !S.waste.length) return;
   const recycle = !S.stock.length;
@@ -735,6 +822,8 @@ function tapStock() {
   }, { kind: recycle ? 'recycle' : 'draw' });
 }
 
+// Where a tapped card should go: its foundation, else the next column that takes it (looking right first), else an empty
+// column for a king. null if there's nowhere.
 function autoTarget(src) {
   const cards = cardsAt(src); if (!cards.length) return null;
   const c = cards[0];
@@ -750,7 +839,7 @@ function autoTarget(src) {
   return null;
 }
 
-function undo() {
+function undo() {   // takes back the last move
   if (!undoStack.length || S.won) return;
   S = JSON.parse(undoStack.pop());
   unsureSeed = null;                   // so the next hint says whether this position has a sure win
@@ -759,17 +848,18 @@ function undo() {
   checkAutoFinish();
 }
 
-function afterMove() {
+function afterMove() {   // did that win, or can the rest finish by itself?
   if (S.found.every(f => f.length === 13)) return win();
   checkAutoFinish();
 }
 
 // ---------- auto-finish ----------
+// Can the rest play itself? Once no column card is face-down, tries it on a copy: cards to the foundations, turning the
+// deck whenever that stalls. -> the steps if it wins (['tab' | 'waste', pile, foundation] or ['draw']), else null.
 function solvePlan() {
-  // greedy simulation: play to foundations, cycle the deck when stuck; return list of steps if it wins
   if (!S.tab.every(t => t.every(c => S.up[c]))) return null;
   const sim = JSON.parse(snap()); const steps = []; let idle = 0;
-  const cf = (c, f) => suitOf(c) === f && rankOf(c) === sim.found[f].length + 1;
+  const cf = (c, f) => suitOf(c) === f && rankOf(c) === sim.found[f].length + 1;   // canFound() for the copy
   for (let guard = 0; guard < 3000; guard++) {
     if (sim.found.every(f => f.length === 13)) return steps;
     let moved = false;
@@ -782,19 +872,21 @@ function solvePlan() {
   }
   return null;
 }
-let plan = null, finishing = false;
+let plan = null, finishing = false;   // the steps found by solvePlan(); true while they're being played
+// offers the Auto-finish button when the rest can play itself, or starts right away if that setting is on
 function checkAutoFinish() {
   plan = S.won ? null : solvePlan();
   const btn = $('#btn-autofinish');
   if (plan && settings.autofinish) { btn.classList.add('hidden'); runAutoFinish(); }
   else btn.classList.toggle('hidden', !plan || finishing);
 }
+// plays the planned steps one after another (one Undo takes them all back)
 function runAutoFinish() {
   if (!plan || finishing) return;
   finishing = true; $('#btn-autofinish').classList.add('hidden');
   undoStack.push(snap());
   const steps = plan.slice(); plan = null;
-  const tick = () => {
+  const tick = () => {   // one step; stops early if the player leaves the game
     if (!steps.length || current !== 'game') { finishing = false; save(); if (S.found.every(f => f.length === 13)) win(); return; }
     const st = steps.shift();
     if (st[0] === 'draw') {
@@ -818,6 +910,7 @@ function runAutoFinish() {
 // As in the original: "Winner!" and the score as callouts, then all 52 cards slide one by one from the
 // foundations into a stack in the middle, get flung up off the top one at a time with a sparkle burst,
 // and rain back down tumbling end over end until the player deals again or leaves.
+// win() records the result and sets that off; winShow() is the card part.
 function win() {
   S.won = true;
   const st = S.debug ? blankStats() : stats[S.mode];   // a Debug Win game doesn't touch the real stats
@@ -836,15 +929,17 @@ function win() {
 }
 
 let fxRAF = 0, winActive = false, winTimers = [];
+// ends the win animation, and any card animation that's still running
 function stopFx() {
   cancelAnimationFrame(fxRAF); fxRAF = 0; winActive = false;
   winTimers.forEach(clearTimeout); winTimers = [];
   cardEls.forEach(el => el.getAnimations().forEach(a => a.cancel()));
   const c = $('#fx'); c.getContext('2d').clearRect(0, 0, c.width, c.height);
 }
-const later = (ms, fn) => winTimers.push(setTimeout(fn, ms));
+const later = (ms, fn) => winTimers.push(setTimeout(fn, ms));   // setTimeout for the win animation, so stopFx() can cancel it
 // measured from the original: cards fall ~73 pt/s (±25%), about a dozen on screen at once
 const RAIN_SPEED = 73, GATHER_STEP = 52, FLING_STEP = 150;
+// the cards' part of the win: gather, fling, rain (numbered below)
 function winShow() {
   if (!S || !S.won || current !== 'game') return;
   stopFx(); winActive = true;
@@ -879,6 +974,7 @@ function winShow() {
     f.phase = 'wait'; f.wait = first ? Math.random() * 12 : 8 + Math.random() * 26;
   };
   let last = performance.now();
+  // one frame: moves and draws every flying card
   const step = t => {
     const dt = Math.min(.05, (t - last) / 1000); last = t;
     ctx.clearRect(0, 0, cv.width, cv.height);
@@ -906,14 +1002,17 @@ function winShow() {
 }
 
 // ---------- layout & render ----------
+// The board's elements, made once: one per card (cardEls[card]) and one outline per pile (slotEls: f0-f3, stock, t0-t6).
 const cardEls = [];
 const slotEls = {};
+// creates those elements, once at the start
 function makeEls() {
   for (let c = 0; c < 52; c++) {
     const el = document.createElement('div'); el.className = 'card'; el.dataset.c = c;
     el.face = document.createElement('div'); el.face.className = 'face'; el.appendChild(el.face);
     board.appendChild(el); cardEls.push(el);
   }
+  // makes one outline
   const mk = (k, cls) => { const el = document.createElement('div'); el.className = 'slot ' + (cls || ''); board.appendChild(el); slotEls[k] = el; return el; };
   for (let f = 0; f < 4; f++) mk('f' + f);
   mk('stock');
@@ -939,9 +1038,10 @@ function layoutGeo() {
     waste: (p, n) => ({ x: lefty ? colX(1) + p * 13 : colX(5) - (n - 1 - p) * 13, y: topY }) };
 }
 
-const px = v => (v * U).toFixed(2) + 'px';
-const sprPos = name => { const p = SPR[name]; return `${px(-p[0] / 2)} ${px(-p[1] / 2)}`; };
-// rot: face-down cards in the columns are drawn upside down (navy end up), like the original
+const px = v => (v * U).toFixed(2) + 'px';   // logical points -> CSS px
+const sprPos = name => { const p = SPR[name]; return `${px(-p[0] / 2)} ${px(-p[1] / 2)}`; };   // the background-position that shows a picture from SPR
+// Puts a card or outline at (x, y) in logical points and sets the picture it shows, flipping the card over if animateFlip.
+// rot: face-down cards in the columns are drawn upside down (navy end up), like the original. tilt: degrees.
 function place(el, x, y, z, face, animateFlip, rot, tilt) {
   el.style.transform = `translate3d(${px(x)},${px(y)},0)` + (tilt ? ` rotate(${tilt.toFixed(2)}deg)` : '');
   el.style.zIndex = z;
@@ -955,7 +1055,7 @@ function place(el, x, y, z, face, animateFlip, rot, tilt) {
   else if (!target._flipping) { target.style.backgroundPosition = pos; if (el.face) el.face.classList.toggle('rot', !!rot); }
   else { target._target = pos; target._rotTarget = !!rot; }
 }
-// two-half flip: rotate edge-on showing the old side, swap art, rotate back showing the new side.
+// Turns a card over in two halves: rotate edge-on showing the old side, swap the art, rotate back showing the new side.
 // Cards that are upside down (face-down in the columns, navy end up) flip over their top edge like the
 // original, so they land the right way up; others (deck -> waste) turn sideways.
 function flipCard(face, pos, rot) {
@@ -967,24 +1067,28 @@ function flipCard(face, pos, rot) {
   const axis = wasRot !== !!rot ? 'rotateX' : 'rotateY';
   const r0 = wasRot ? 'rotate(180deg) ' : '';
   const a = face.animate([{ transform: r0 + axis + '(0deg) scale(1)' }, { transform: r0 + axis + '(90deg) scale(1.08)' }], { duration: 120, easing: 'ease-in' });
-  a.onfinish = () => {
+  a.onfinish = () => {   // edge-on: swap sides
     face.style.backgroundPosition = face._target; face.classList.toggle('rot', face._rotTarget);
     const r1 = face._rotTarget ? 'rotate(180deg) ' : '';
     const b = face.animate([{ transform: r1 + axis + '(-90deg) scale(1.08)' }, { transform: r1 + axis + '(0deg) scale(1)' }], { duration: 130, easing: 'ease-out' });
+    // done; show whatever the card should be by now, in case it changed during the flip
     b.onfinish = () => { face._flipping = false; face.style.backgroundPosition = face._target; face.classList.toggle('rot', face._rotTarget); };
   };
 }
-let dealBusyUntil = 0;
+let dealBusyUntil = 0;   // when the deal animation ends
+// is a deal being worked out or animated? Moves and buttons wait until it's done
 const dealing = () => dealPending || performance.now() < dealBusyUntil;
 // the original's waste pile looks hand-tossed: every card sits a few degrees off, differently each game
 const wasteTilt = c => ((((c + 1) * 2654435761 + (S.seed || 0)) >>> 0) % 1000 / 1000 - .5) * 9;
 
-let positions = {};   // card -> {x,y}
+let positions = {};   // where each card was last drawn: card -> { x, y } in logical points
+// Draws the board from S. instant: put everything in place without sliding (a new screen or window size).
+// dealing: play the deal animation.
 function render(instant, dealing) {
   if (!S || !cardEls.length) return;
   const g = layoutGeo();
   positions = {};
-  const setCard = (c, x, y, z, faceUp, rot, tilt) => {
+  const setCard = (c, x, y, z, faceUp, rot, tilt) => {   // draws one card
     const el = cardEls[c];
     el.style.visibility = '';
     if (instant) el.classList.add('nofx');
@@ -1050,6 +1154,7 @@ function render(instant, dealing) {
 }
 
 // ---------- input: tap & drag ----------
+// the pile a card is in, as a move's src (top: is it the playable one?), or { pile: 'stock' }
 function locate(c) {
   for (let i = 0; i < 7; i++) { const j = S.tab[i].indexOf(c); if (j >= 0) return { pile: 'tab', i, j }; }
   if (S.waste.includes(c)) return { pile: 'waste', i: 0, top: top(S.waste) === c };
@@ -1057,7 +1162,8 @@ function locate(c) {
   return { pile: 'stock' };
 }
 
-let drag = null;
+let drag = null;      // the cards in hand: { src, cards, where they and the finger started, moved: dragged or just a tap so far }
+// touching the deck draws; touching a playable card picks it up
 board.addEventListener('pointerdown', e => {
   if (!S || S.won || finishing || drag || dealing()) return;
   const r = board.getBoundingClientRect();
@@ -1075,6 +1181,7 @@ board.addEventListener('pointerdown', e => {
   drag = { src, cards, sx: e.clientX, sy: e.clientY, moved: false, id: e.pointerId, base: cards.map(k => ({ ...positions[k] })) };
   board.setPointerCapture(e.pointerId);
 });
+// the cards follow the finger, once it has moved far enough not to be a tap
 board.addEventListener('pointermove', e => {
   if (!drag || e.pointerId !== drag.id) return;
   const dx = (e.clientX - drag.sx) / U, dy = (e.clientY - drag.sy) / U;
@@ -1083,6 +1190,7 @@ board.addEventListener('pointermove', e => {
   drag.cards.forEach((c, k) => { const el = cardEls[c]; el.classList.add('drag'); el.style.zIndex = 800 + k; el.style.transform = `translate3d(${px(drag.base[k].x + dx)},${px(drag.base[k].y + dy)},0)`; });
   drag.dx = dx; drag.dy = dy;
 });
+// finger up: a tap sends the cards where autoTarget() says, a drag drops them on the legal pile they cover most
 function endDrag(e) {
   if (!drag || e.pointerId !== drag.id) return;
   const d = drag; drag = null;
@@ -1108,19 +1216,27 @@ function endDrag(e) {
   if (best) doMove(d.src, best.dst); else render();
 }
 board.addEventListener('pointerup', endDrag);
+// Android took the touch away: put the cards back
 board.addEventListener('pointercancel', e => { if (drag && e.pointerId === drag.id) { drag.cards.forEach(c => cardEls[c].classList.remove('drag')); drag = null; render(); } });
 
+// "that can't move": a buzz and a glow
 function nudge(cards) {
   buzz('invalid');
   cards.forEach(c => { const el = cardEls[c]; el.classList.remove('hint'); void el.offsetWidth; el.classList.add('hint'); setTimeout(() => el.classList.remove('hint'), 1100); });
 }
 
 // ---------- hint ----------
-// Follows a winning line when one is known. Otherwise it suggests the next useful move (KSolver.nextMove, which
-// can't go in circles) and says that a win isn't certain from here: once, until you undo or a win turns up.
+// A hint follows a winning line when one is known. Otherwise it's the next useful move (KSolver.nextMove, which can't go
+// in circles), with a note that a win isn't certain. The note shows once, then again after an undo or after leaving a
+// winning line.
 const NO_SURE_WIN = 'No sure win from here';
-let hinting = false, hintPlan = null, unsureSeed = null;   // unsureSeed: the game (S.seed) it was last said in
+//   hinting: waiting for the solver      unsureSeed: the game (its S.seed) the note was last shown in
+//   hintPlan: the line being followed: { key: the board it's for, next: the board once its hint is played,
+//     path: the moves left, stock: the hint is to draw, unsure: it isn't a known win }
+let hinting = false, hintPlan = null, unsureSeed = null;
+// a board as a string, to tell whether it's still the one a hint was worked out for
 const hintLayoutKey = g => JSON.stringify([g.tab, g.waste, g.stock, g.found, g.up, g.mode]);
+// the hintLayoutKey() of the board after playing hint h
 function hintNextLayout(h) {
   const g = { tab: S.tab.map(t => t.slice()), waste: S.waste.slice(), stock: S.stock.slice(),
               found: S.found.map(f => f.slice()), up: S.up.slice(), mode: S.mode };
@@ -1138,6 +1254,7 @@ function hintNextLayout(h) {
   }
   return hintLayoutKey(g);
 }
+// the Hint button: glows the next move, or explains why there isn't one
 async function showHint() {
   if (!S || S.won || finishing || dealing() || hinting || drag) return;
   hinting = true;
@@ -1186,6 +1303,8 @@ async function showHint() {
   }
   flashHint(h);
 }
+// What to point at for a solver move (listed at solve() in solver.js): { cards, and found or col as the target }.
+// For a deck card that isn't on top of the waste yet it's { stock: true }: draw.
 function hintFromOp(u, g) {
   if (u[0] === 'tf') return { cards: [u[2]], found: (u[2] / 13) | 0 };
   if (u[0] === 'tt') { const [, a, b, n] = u; return { cards: S.tab[a].slice(S.tab[a].length - n), col: b }; }
@@ -1194,7 +1313,9 @@ function hintFromOp(u, g) {
   if (S.waste.length && top(S.waste) === c) return u[0] === 'wf' ? { cards: [c], found: (c / 13) | 0 } : { cards: [c], col: u[3] };
   return { stock: true };
 }
+// glows the cards to move, then the place they go
 function flashHint(h) {
+  // restarts the glow if it's already on
   const glow = el => { el.classList.remove('hint'); void el.offsetWidth; el.classList.add('hint'); setTimeout(() => el.classList.remove('hint'), 1100); };
   sfx('tap');
   if (h.stock) { glow(S.stock.length ? cardEls[top(S.stock)] : slotEls.stock); return; }
@@ -1204,6 +1325,7 @@ function flashHint(h) {
     else glow(S.tab[h.col].length ? cardEls[top(S.tab[h.col])] : slotEls['t' + h.col]);
   }, 250);
 }
+// the "Daily Deal" line above the bar, for daily deals only
 function updateDailyTag() {
   const el = $('#dailytag'); if (!el) return;
   if (S && S.daily) {
@@ -1214,6 +1336,8 @@ function updateDailyTag() {
 }
 
 // ---------- dialog ----------
+// Opens the pop-up, replacing any that's open. Each button is { tap, and text for a plain button or img for an art one };
+// ok: true makes it the small Okay button.
 function dialog(title, text, btns) {
   $('#dlg-title').textContent = title; $('#dlg-text').textContent = text;
   const wrap = $('#dlg-btns'); wrap.innerHTML = '';
@@ -1225,10 +1349,12 @@ function dialog(title, text, btns) {
   });
   $('#dialog').classList.remove('hidden');
 }
+// closes the pop-up
 function closeDialog() { $('#dialog').classList.add('hidden'); }
-const dialogOpen = () => !$('#dialog').classList.contains('hidden');
+const dialogOpen = () => !$('#dialog').classList.contains('hidden');   // is a pop-up showing?
 
 // ---------- settings / stats / help ----------
+// makes the Settings screen match the settings
 function renderSettings() {
   $$('[data-flavor]').forEach(b => setBtnImg(b, b.dataset.flavor + (settings.flavor === b.dataset.flavor ? '-on' : '-off')));
   $$('[data-mode]').forEach(b => setBtnImg(b, 'draw' + b.dataset.mode + (settings.mode === +b.dataset.mode ? '-on' : '-off')));
@@ -1245,8 +1371,9 @@ function renderSettings() {
   });
   $('#mode-note').textContent = S && S.started && !S.won && S.mode !== settings.mode ? `Current game stays Draw ${S.mode}; Draw ${settings.mode} starts on your next deal.` : '';
 }
+// fills in the Stats screen
 function renderStats() {
-  const row = (k, v) => `<div class="st-row"><span>${k}</span><span class="dots"></span><span>${v}</span></div>`;
+  const row = (k, v) => `<div class="st-row"><span>${k}</span><span class="dots"></span><span>${v}</span></div>`;   // one line: name, dots, value
   $('#stats-body').innerHTML = [1, 3].map(m => {
     const s = stats[m];
     return `<div class="st-mode">Draw ${m}</div>` + row('Games played', s.played) + row('Games won', s.won) +
@@ -1258,8 +1385,9 @@ function renderStats() {
       row("Today's best (Draw 1)", d[t + '-d1'] ? money(d[t + '-d1']) : '—') + row("Today's best (Draw 3)", d[t + '-d3'] ? money(d[t + '-d3']) : '—');
   })();
 }
+// turns the original's plain-text help into paragraphs; short lines that end in a colon become headings
 function renderHelp() {
-  const esc = s => s.replace(/[&<>]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]));
+  const esc = s => s.replace(/[&<>]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]));   // makes text safe to use as HTML
   $('#help-body').innerHTML = (window.HELP_TEXT || '').split(/\n+/).map(l => l.trim()).filter(Boolean)
     .map(l => /:$/.test(l) && l.length < 40 ? `<h3>${esc(l.slice(0, -1))}</h3>` : `<p>${esc(l)}</p>`).join('');
 }
@@ -1267,12 +1395,13 @@ function renderHelp() {
 // ---------- backup / restore ----------
 // A small JSON file with stats, settings, the game in progress and cached daily deals. On Android it goes
 // through the system file picker (AndroidFiles bridge in MainActivity); in a browser, download / file input.
-function backupData() {
+function backupData() {   // everything that goes in the file
   const daily = {};
   try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('aws.daily.')) daily[k.slice(4)] = LS.get(k.slice(4)); } } catch (e) {}
   return { app: 'awesome-solitaire', version: 1, exported: new Date().toISOString(), stats, settings, game: S, daily };
 }
-function backupNote(t) { $('#backup-note').textContent = t; }
+function backupNote(t) { $('#backup-note').textContent = t; }   // the status line under the backup buttons
+// Back Up: saves the file
 function exportBackup() {
   const text = JSON.stringify(backupData(), null, 1), name = `awesome-solitaire-backup-${todayStr()}.json`;
   if (window.AndroidFiles) { window.AndroidFiles.save(name, text); return; }
@@ -1280,13 +1409,16 @@ function exportBackup() {
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   backupNote('Backup saved to your downloads.');
 }
+// called by the Android app once the file is saved (or the player backed out)
 window.onBackupSaved = ok => backupNote(ok ? 'Backup saved.' : 'Backup not saved.');
+// Restore: asks for a file, which then goes to onBackupPicked()
 function importBackup() {
   if (window.AndroidFiles) { window.AndroidFiles.open(); return; }
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
-  inp.onchange = () => { const f = inp.files[0]; if (f) f.text().then(window.onBackupPicked); };
+  inp.onchange = () => { const f = inp.files[0]; if (f) f.text().then(window.onBackupPicked); };   // a file was chosen
   inp.click();
 }
+// checks a chosen file (its text, also handed over by the Android app) and asks before replacing anything
 window.onBackupPicked = text => {
   if (text == null) return;
   let d = null; try { d = JSON.parse(text); } catch (e) {}
@@ -1296,6 +1428,7 @@ window.onBackupPicked = text => {
     { text: 'Restore', tap: () => { closeDialog(); restoreBackup(d); } },
     { img: 'cancel', wide: true, tap: closeDialog }]);
 };
+// replaces the stats, settings, daily deals and game in progress with a backup's
 function restoreBackup(d) {
   stats = Object.assign({ 1: blankStats(), 3: blankStats(), daily: {} }, d.stats);
   [1, 3].forEach(m => stats[m] = Object.assign(blankStats(), stats[m]));
@@ -1309,6 +1442,7 @@ function restoreBackup(d) {
 }
 
 // ---------- wiring ----------
+// connects every button, setting and window event; runs once at the start
 function wire() {
   wireImgBtn($('#mi-play'), () => {
     // swap an untouched deal if it doesn't suit the settings any more, but not cards the player asked for (daily, restart)
@@ -1355,6 +1489,7 @@ function wire() {
     if (finishing || dealing()) return;
     const inProgress = S && S.started && !S.won;
     const previous = S;
+    // a choice in the New Game menu; giving up a game breaks the streak, but only once the new one is really dealt
     const go = kind => async () => {
       closeDialog();
       if (await newGame(kind) && inProgress && !previous.debug) {
@@ -1373,7 +1508,8 @@ function wire() {
   addEventListener('pagehide', () => { if (S) save(); });
 }
 
-// ---------- parallax star layers (drift, sped up / slowed by tilting) ----------
+// ---------- parallax star layers, and the menu's panning galaxy ----------
+// The stars drift slowly, faster or slower as the phone is tilted along or against them.
 const Stars = (() => {
   const tilt = { x: 0, y: 0 }, base = { g: null, b: null };
   let ang = Math.random() * Math.PI * 2, last = 0, raf = 0;
@@ -1404,7 +1540,7 @@ const Stars = (() => {
   // iPod), only while the menu is showing
   const pan = { p: 0, dir: 1 };
   if (location.hash === '#test') window.__pan = pan;
-  function panMenu(dt) {
+  function panMenu(dt) {   // moves it on by dt seconds
     const el = $('.menu-bg'); if (!el) return;
     const sc = Math.max(innerHeight * 1.02 / 960, innerWidth * 1.3 / 1024);   // wide screens still get room to pan
     const w = 1024 * sc, h = 960 * sc, range = Math.max(0, w - innerWidth);
@@ -1413,6 +1549,7 @@ const Stars = (() => {
     el.style.backgroundSize = `${w.toFixed(1)}px ${h.toFixed(1)}px`;
     el.style.backgroundPosition = `${(-pan.p).toFixed(2)}px ${((innerHeight - h) / 2).toFixed(1)}px`;
   }
+  // one frame: the galaxy on the menu, and the stars on whichever screen has them
   function frame(t) {
     raf = requestAnimationFrame(frame);
     const dt = Math.min(0.05, (t - (last || t)) / 1000); last = t;
@@ -1421,8 +1558,8 @@ const Stars = (() => {
     if (current === 'game' && (!settings.stars || settings.flavor === 'mundane')) return;    // stars are hidden there
     ang += dt * 0.05 * Math.sin(t / 23000);                 // direction wanders slowly around the screen
     const dx = Math.cos(ang), dy = Math.sin(ang);
-    // ease the raw sensor reading (removes jitter), then ease the speed toward its target
-    const ease = tau => 1 - Math.exp(-dt / tau);
+    const ease = tau => 1 - Math.exp(-dt / tau);             // how far to glide this frame, for a time constant of tau s
+    // the spring: follow the sensor smoothly, without its jitter
     for (const k of ['x', 'y']) {
       const v = 'v' + k;
       smooth[v] += (SPRING * SPRING * (tilt[k] - smooth[k]) - 2 * SPRING * smooth[v]) * dt;
@@ -1435,7 +1572,7 @@ const Stars = (() => {
     const mult = speedMult;
     // tilting across the drift slides the stars sideways (eased with the tilt), like they're rolling downhill
     const across = smooth.x * -dy + smooth.y * dx;
-    const wrap = (v, m) => ((v % m) + m) % m;
+    const wrap = (v, m) => ((v % m) + m) % m;   // v into 0..m, so a layer can repeat forever
     scr.querySelectorAll('.stars').forEach((el, i) => {
       const L = LAYERS[i] || LAYERS[0], tw = L.size * U, th = tw, o = off[i];
       o.x = wrap(o.x + dx * L.speed * mult * U * dt, tw); o.y = wrap(o.y + dy * L.speed * mult * U * dt, th);
@@ -1445,10 +1582,11 @@ const Stars = (() => {
       el.style.transform = `translate3d(${(px - tw).toFixed(1)}px,${(py - th).toFixed(1)}px,0)`;
     });
   }
-  return { start() { if (!raf) raf = requestAnimationFrame(frame); } };
+  return { start() { if (!raf) raf = requestAnimationFrame(frame); } };      // starts the animation (once)
 })();
 
-// Android back button hook (called from the native wrapper); returns true if handled
+// The Android back button (MainActivity calls this): closes what's open, or goes to the menu. -> false if there's nothing
+// to go back from, which closes the app.
 window.androidBack = function () {
   if (!$('#dialog').classList.contains('hidden')) { closeDialog(); return true; }
   if (!$('#cropper').classList.contains('hidden')) { closeCropper(); return true; }

@@ -18,11 +18,15 @@ def near_win(mode=1):
 
 
 class App:
+    """One running copy of the game in a fresh browser profile, with settings, a saved game and stats planted before it starts.
+    Use as `async with App(b, ...) as a`."""
     def __init__(self, b, view=(412, 915), settings=None, game=None, stats=None):
+        """only remembers what to plant; `async with` starts it"""
         self.b, self.view, self.settings, self.game, self.stats = b, view, settings, game, stats
         self.errors = []
 
     async def __aenter__(self):
+        """opens the page, plants the saved data and reloads into it"""
         self.ctx = await self.b.new_context(viewport={'width': self.view[0], 'height': self.view[1]}, device_scale_factor=1.5, is_mobile=True, has_touch=True, accept_downloads=True)
         self.pg = await self.ctx.new_page()
         self.pg.on('pageerror', lambda e: self.errors.append(str(e)))
@@ -37,23 +41,28 @@ class App:
         return self
 
     async def __aexit__(self, *a):
+        """closes the profile"""
         await self.ctx.close()
 
-    async def ev(self, js): return await self.pg.evaluate(js)
-    async def S(self): return await self.pg.evaluate("JSON.parse(JSON.stringify(__T.S))")
+    async def ev(self, js): return await self.pg.evaluate(js)      # runs JavaScript in the page
+    async def S(self): return await self.pg.evaluate("JSON.parse(JSON.stringify(__T.S))")   # a copy of the game state
     async def idle(self):
+        """waits for dealing, auto-finish and screen turns to end (10 s at most)"""
         for _ in range(100):
             if not await self.ev("__T.dealing() || __T.finishing || __T.turning"): return
             await self.pg.wait_for_timeout(100)
     async def play(self):
+        """presses Play on the menu and waits for the deal"""
         await self.pg.click('#mi-play'); await self.pg.wait_for_timeout(700); await self.idle()
 
 
 def check(name, ok, detail=''):
+    """records one result; detail is shown if it failed"""
     results.append((name, bool(ok), detail))
 
 
 async def run(name, fn, b):
+    """runs one test; a crash counts as a failed check instead of stopping the rest"""
     try:
         await fn(b)
     except Exception as e:
@@ -79,6 +88,7 @@ async def t_autofinish_and_win(b):
 
 
 async def t_win_newgame_respects_winnable(b):
+    """New Game after a win gives a proven deal when Winnable is on"""
     async with App(b, game=near_win(), settings={'winnable': True}) as a:
         await a.play()
         await a.ev("window.__calls=[]; const o=__T.newGame; ");
@@ -98,6 +108,7 @@ async def t_win_newgame_respects_winnable(b):
 
 
 async def t_screen_turn_race(b):
+    """tapping around during a page-turn never shows two screens or the wrong one"""
     async with App(b) as a:
         await a.ev("__T.show('settings', true)"); await a.pg.wait_for_timeout(60)
         await a.ev("__T.show('menu', true)"); await a.pg.wait_for_timeout(1200)
@@ -109,6 +120,7 @@ async def t_screen_turn_race(b):
 
 
 async def t_mode_double_switch(b):
+    """switching Draw 1/3 quickly, with deals still being worked out, ends in the mode chosen last"""
     async with App(b, settings={'winnable': True}) as a:
         await a.play(); await a.pg.click('#btn-menu'); await a.pg.wait_for_timeout(700)
         await a.pg.click('#mi-settings'); await a.pg.wait_for_timeout(700)
@@ -119,6 +131,7 @@ async def t_mode_double_switch(b):
 
 
 async def t_stale_hint(b):
+    """a slow hint is dropped if the player has moved in the meantime"""
     async with App(b) as a:
         await a.play()
         # slow the solver down so the hint answer arrives after a move
@@ -130,6 +143,7 @@ async def t_stale_hint(b):
 
 
 async def t_hints_are_legal(b):
+    """Hint always answers with a highlight, or a message saying why not"""
     async with App(b) as a:
         await a.play()
         bad = 0; n = 0
@@ -159,7 +173,7 @@ async def press_hint(a):
 
 
 async def t_hints_without_a_win(b):
-    # deals the solver finds no win for; hints should still suggest a move on each, and say a win isn't certain
+    """on deals the solver finds no win for, hints still suggest a move and say a win isn't certain"""
     for mode, seeds in [(1, [6, 7, 10, 11, 14]), (3, [5, 6, 10, 11, 14])]:
         async with App(b, settings={'mode': mode}) as a:
             await a.play(); moves = notes = 0
@@ -178,6 +192,7 @@ async def t_hints_without_a_win(b):
 
 
 async def t_hint_leaves_menu_open(b):
+    """a slow hint is dropped if a menu has been opened in the meantime"""
     async with App(b) as a:
         await a.play()
         await a.ev("const P=Worker.prototype.postMessage; Worker.prototype.postMessage=function(m){ const t=this, args=arguments; if(m&&m.op==='hint') setTimeout(()=>P.apply(t,args),900); else P.apply(t,args) }; 0")
@@ -187,7 +202,9 @@ async def t_hint_leaves_menu_open(b):
 
 
 async def t_play_keeps_chosen_deals(b):
+    """with Winnable on, Play swaps an untouched random deal but keeps one the player restarted"""
     async def menu_and_back(a):
+        """to the menu, then Play"""
         await a.pg.click('#btn-menu'); await a.pg.wait_for_timeout(800); await a.play(); await a.pg.wait_for_timeout(300); await a.idle()
     async with App(b, settings={'mode': 3}) as a:
         await a.play(); await a.ev("__T.deal(KSolver.seededDeck(5), null, 3)"); await a.idle(); d0 = (await a.S())['deck']
@@ -200,6 +217,7 @@ async def t_play_keeps_chosen_deals(b):
 
 
 async def t_restart_and_daily(b):
+    """Restart Deal and Daily Deal: same cards again, the date tag, and what they do to the stats"""
     async with App(b) as a:
         await a.play()
         d0 = (await a.S())['deck']
@@ -225,6 +243,7 @@ async def t_restart_and_daily(b):
 
 
 async def t_back_button(b):
+    """the Android back button on every screen, on dialogs and on the menu"""
     async with App(b) as a:
         r = []
         for scr in ['settings', 'stats', 'help', 'info']:
@@ -259,6 +278,7 @@ async def t_scoring_no_farming(b):
 
 
 async def t_settings_persist(b):
+    """settings survive a restart, and changing the mode redeals a game nobody has started"""
     async with App(b) as a:
         await a.ev("__T.show('settings')"); await a.pg.wait_for_timeout(200)
         for sel in ['#opt-autofinish', '#opt-lefty', '#opt-winnable', '#opt-hires']: await a.pg.click(sel)
@@ -271,6 +291,7 @@ async def t_settings_persist(b):
 
 
 async def t_mode_switch_started_game(b):
+    """changing the mode during a game keeps the game and says when the change takes effect"""
     async with App(b) as a:
         await a.play(); await a.ev("__T.tapStock()"); d0 = (await a.S())['deck']
         await a.ev("__T.show('settings')"); await a.pg.wait_for_timeout(200)
@@ -293,6 +314,7 @@ async def t_old_save(b):
 
 
 async def t_timer(b):
+    """the clock runs during play and stops on the menu"""
     async with App(b) as a:
         await a.play(); await a.ev("__T.tapStock()")
         t0 = (await a.S())['time']; await a.pg.wait_for_timeout(2200); t1 = (await a.S())['time']
@@ -301,6 +323,7 @@ async def t_timer(b):
 
 
 async def t_rotation(b):
+    """turning the phone mid-game and mid-drag"""
     async with App(b) as a:
         await a.play(); await a.ev("__T.tapStock()")
         k0 = json.dumps((await a.S())['tab'])
@@ -320,6 +343,7 @@ async def t_rotation(b):
 
 
 async def t_backup_bad_file(b):
+    """restoring something that isn't a backup is refused"""
     async with App(b) as a:
         await a.ev("__T.show('stats')"); await a.pg.wait_for_timeout(200)
         await a.ev("onBackupPicked('{not json')"); n1 = await a.pg.inner_text('#backup-note')
@@ -328,6 +352,7 @@ async def t_backup_bad_file(b):
 
 
 async def t_reset_stats(b):
+    """no button on any panel is squashed out of sight, and Reset zeroes the stats"""
     async with App(b, stats={1: {'played': 9, 'won': 4, 'streak': 2, 'bestStreak': 3, 'bestTime': 200, 'bestMoves': 90, 'bestScore': 300000}, 3: {'played': 5, 'won': 1, 'streak': 0, 'bestStreak': 1, 'bestTime': 400, 'bestMoves': 120, 'bestScore': 1}, 'daily': {'2026-11-26-d1': 250000}}) as a:
         await a.pg.click('#mi-stats'); await a.pg.wait_for_timeout(800)
         squashed = []
@@ -344,6 +369,7 @@ async def t_reset_stats(b):
 
 
 async def t_first_launch_and_panels(b):
+    """a brand-new player's defaults, the back buttons in landscape, and the links on the Info screen"""
     ctx = await b.new_context(viewport={'width': 915, 'height': 412})
     pg = await ctx.new_page(); await pg.goto(URL); await pg.evaluate("localStorage.clear(); Storage.prototype.setItem = () => {}")
     await pg.reload(); await pg.wait_for_timeout(2200)
@@ -364,7 +390,9 @@ async def t_first_launch_and_panels(b):
 
 
 async def t_menu_pan(b):
+    """the menu galaxy: speed, pausing and turning around at the edge"""
     async with App(b, view=(320, 480)) as a:
+        # where the galaxy picture is, in px
         pos = lambda: a.ev("parseFloat(document.querySelector('.menu-bg').style.backgroundPosition)")
         p0 = await pos(); await a.pg.wait_for_timeout(3000); p1 = await pos()
         speed = (p0 - p1) / 3
@@ -377,6 +405,7 @@ async def t_menu_pan(b):
         check('menu pan turns around at the edge of the picture', d[1] == -1 and d[0] < rng, d)
 
 
+# JavaScript for the page: deals a winnable game and plays the solver's moves with the game's own functions
 PLAY = r"""async (mode) => {
   const T = window.__T, K = window.KSolver, log = [];
   let deck = null; for (let n = 0; n < 50 && !deck; n++) { const d = K.seededDeck(1000 + n * 7 + mode); if (K.solveDeck(d, mode, 60000)) deck = d; }
@@ -414,6 +443,7 @@ async def t_full_game_wins(b):
 
 
 async def t_debug_win(b):
+    """Debug Win: an easy board for one game that leaves the stats alone"""
     for mode in [1, 3]:
         async with App(b, settings={'mode': mode}) as a:
             await a.play()
@@ -441,6 +471,7 @@ async def t_debug_win(b):
 
 
 async def t_baby_mode(b):
+    """Baby Mode: always easy deals, and it stays on until it's turned off"""
     for mode in [1, 3]:
         async with App(b, settings={'mode': mode, 'baby': True}) as a:
             await a.play()
@@ -467,6 +498,7 @@ async def t_baby_mode(b):
 
 
 async def t_new_game_dialog_counts_loss(b):
+    """Cancel in the New Game menu, and counting a started game as played"""
     async with App(b) as a:
         await a.play(); await a.ev("__T.tapStock()")
         await a.pg.click('#btn-deal'); await a.pg.wait_for_timeout(300)
@@ -482,10 +514,11 @@ async def t_custom_art(b):
     import http.server, threading, functools, tempfile, struct, zlib
     www = str(pathlib.Path(__file__).resolve().parent.parent / 'www')
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=www))
-    srv.RequestHandlerClass.log_message = lambda *a: None
+    srv.RequestHandlerClass.log_message = lambda *a: None   # keep the output clean
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     # a 300x200 solid red PNG to pick
     raw = b''.join(b'\x00' + b'\xff\x00\x00' * 300 for _ in range(200))
+    # one chunk of a PNG file
     chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
     png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 300, 200, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
     pic = pathlib.Path(tempfile.mkdtemp()) / 'red.png'; pic.write_bytes(png)
@@ -522,6 +555,7 @@ async def t_custom_art(b):
 
 
 async def t_stars_toggle(b):
+    """Settings → Stars in game"""
     async with App(b) as a:
         await a.play()
         on = await a.ev("getComputedStyle(document.querySelector('#game .stars')).display")
@@ -534,6 +568,7 @@ async def t_stars_toggle(b):
 
 
 async def main():
+    """runs every test in one browser and prints the results"""
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path='/usr/bin/google-chrome')
         tests = [t_autofinish_and_win, t_win_newgame_respects_winnable, t_screen_turn_race, t_mode_double_switch, t_stale_hint, t_hints_are_legal,
