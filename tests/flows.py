@@ -191,6 +191,31 @@ async def t_hints_without_a_win(b):
         check('no useful moves: the message only names options the menu has', not hinted and text.endswith('Try New Game.') and 'Restart' not in labels, (text, labels))
 
 
+async def t_winning_path_hint_setting(b):
+    """The optional hint mode persists and only rejects unverified suggestions."""
+    async with App(b, settings={'mode': 3}) as a:
+        await a.play()
+        await a.ev("__T.show('settings')")
+        check('winning-path hints: off by default', not await a.pg.is_checked('#opt-winning-hints'))
+        await a.pg.click('#opt-winning-hints')
+        await a.pg.reload(); await a.pg.wait_for_timeout(2200)
+        check('winning-path hints: setting persists on reload', await a.ev("__T.settings.winningHints === true"))
+        await a.play()
+        await a.ev("__T.deal(KSolver.seededDeck(5), null, 3)"); await a.idle()
+        hinted = await press_hint(a)
+        title = await a.pg.inner_text('#dlg-title')
+        text = await a.pg.inner_text('#dlg-text')
+        check('winning-path hints: uncertain move is replaced by an honest message',
+              not hinted and title == 'No winning path found' and 'Could not verify' in text, [title, text])
+        await a.pg.click('#dlg-btns button >> nth=0')
+        await a.ev("__T.show('settings')")
+        await a.pg.click('#opt-winning-hints')
+        await a.ev("__T.show('game')")
+        hinted = await press_hint(a)
+        check('winning-path hints: disabling the option restores the useful fallback', hinted)
+        check('no page errors (winning-path hints)', not a.errors, a.errors)
+
+
 async def t_hint_leaves_menu_open(b):
     """a slow hint is dropped if a menu has been opened in the meantime"""
     async with App(b) as a:
@@ -575,6 +600,7 @@ async def main():
                  t_hints_without_a_win, t_hint_leaves_menu_open, t_play_keeps_chosen_deals,
                  t_restart_and_daily, t_back_button, t_scoring_no_farming, t_settings_persist, t_mode_switch_started_game, t_old_save, t_timer,
                  t_rotation, t_backup_bad_file, t_reset_stats, t_first_launch_and_panels, t_menu_pan, t_full_game_wins, t_debug_win, t_baby_mode, t_new_game_dialog_counts_loss, t_custom_art, t_stars_toggle]
+        tests.append(t_winning_path_hint_setting)
         for t in tests: await run(t.__name__, t, b)
         await b.close()
     w = max(len(n) for n, _, _ in results)
