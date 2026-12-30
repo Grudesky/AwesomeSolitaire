@@ -241,6 +241,30 @@ function KSolverFactory(root) {
   // does that player win this deal? If so, it's one for Baby Mode
   const blindWin = (deck, mode) => !!blindPath(start(deck, mode));
 
+  // Try one foundation-to-tableau recovery move, retaining only continuations proven to win.
+  function recoveryPath(g, budget) {
+    const candidates = [];
+    for (let f = 0; f < 4; f++) {
+      if (!g.found[f]) continue;
+      const card = f * 13 + g.found[f] - 1;
+      for (let col = 0; col < 7; col++) {
+        const pile = g.tab[col], top = pile[pile.length - 1];
+        if (pile.length ? red(card) !== red(top) && rank(top) === rank(card) + 1 : rank(card) === 13) {
+          candidates.push([f, card, col]);
+        }
+      }
+    }
+    if (!candidates.length) return null;
+    const perMoveBudget = Math.max(1, Math.floor(budget / candidates.length));
+    for (const [f, card, col] of candidates) {
+      const next = { ...g, tab: g.tab.map(t => t.slice()), found: g.found.slice() };
+      next.found[f]--; next.tab[col].push(card);
+      const path = blindPath(next) || solve(next, perMoveBudget, true);
+      if (path) return [['ft', f, card, col], ...path];
+    }
+    return null;
+  }
+
   // For hints when no win is known: the next useful move in solve()'s format, or null if a full pass through the
   // deck offers nothing. Every move here is progress that none of the others takes back, so following them one
   // after another never goes in circles.
@@ -281,7 +305,7 @@ function KSolverFactory(root) {
     return null;
   }
 
-  const api = { solve, solveDeck, layout, start, seededDeck, dailyDeck, hashStr, blindPath, blindWin, nextMove, easyDeck };
+  const api = { solve, solveDeck, layout, start, seededDeck, dailyDeck, hashStr, blindPath, blindWin, recoveryPath, nextMove, easyDeck };
   root.KSolver = api;
   return api;
 }
