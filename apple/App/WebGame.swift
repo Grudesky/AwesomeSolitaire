@@ -4,35 +4,48 @@ import WebKit
 #if os(macOS)
 import AppKit
 
+// Puts the game's web view in the window (Mac).
 struct GameView: NSViewRepresentable {
     @ObservedObject var game: WebGame
 
+    // always the same web view, so the game isn't reloaded
     func makeNSView(context: Context) -> WKWebView { game.webView }
+    // nothing to update: the game looks after its own screen
     func updateNSView(_ webView: WKWebView, context: Context) {}
 }
 #else
+// Puts the game's web view on the screen (iPhone).
 struct GameView: UIViewRepresentable {
     @ObservedObject var game: WebGame
 
+    // always the same web view, so the game isn't reloaded
     func makeUIView(context: Context) -> WKWebView { game.webView }
+    // nothing to update: the game looks after its own screen
     func updateUIView(_ webView: WKWebView, context: Context) {}
 }
 #endif
 
+// Runs the game in a web view: loads it from the app's own files, reloads it if it crashes, opens links in the browser, and
+// saves and opens backup files. Saved games are kept in the web view's own storage.
 @MainActor
 final class WebGame: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+    // what the window shows: loading, why the game didn't load, or something that went wrong while saving or opening a file
     @Published var isLoading = false
     @Published var loadError: String?
     @Published var downloadError: String?
+    // the copy of www/ inside the app
     private var bundledDirectory: URL? {
         Bundle.main.resourceURL?.appendingPathComponent("www", isDirectory: true)
     }
+    // the temporary folder each download is written to
     private var downloadDirectories: [ObjectIdentifier: URL] = [:]
+    // crash recovery: a reload is waiting for the app to be in front, reloads since the last calm spell, when the game last loaded
     private var recoveryPending = false
     private var recoveryAttempts = 0
     private var lastFinishedAt: TimeInterval?
     let webView: WKWebView
 
+    // Sets up the web view and loads the game. window.awesomeNativeMac tells the game when it's in the Mac app.
     override init() {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
@@ -69,6 +82,7 @@ final class WebGame: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
         load()
     }
 
+    // Loads the game with a clean slate: at launch, and for the Try again button.
     func load() {
         recoveryAttempts = 0
         recoveryPending = false
@@ -76,6 +90,7 @@ final class WebGame: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
     }
 
     #if os(macOS)
+    // The Mac's Settings menu item: asks the game to show its Settings screen, or says why it can't right now.
     func openSettings() {
         webView.evaluateJavaScript("window.openNativeSettings()") { [weak self] result, error in
             if let error {
@@ -87,6 +102,7 @@ final class WebGame: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
     }
     #endif
 
+    // Loads the game's page from the app, or shows an error if the files aren't there.
     private func loadGame() {
         loadError = nil
         guard let directory = bundledDirectory,
@@ -99,19 +115,24 @@ final class WebGame: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
         webView.loadFileURL(directory.appendingPathComponent("index.html"), allowingReadAccessTo: directory)
     }
 
+    // The game has loaded.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isLoading = false
         lastFinishedAt = ProcessInfo.processInfo.systemUptime
     }
 
+    // The game couldn't start loading.
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         showLoadError(error)
     }
 
+    // The game stopped partway through loading.
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         showLoadError(error)
     }
 
+    // The system stopped the web view, usually to free up memory. Reloads the game, now or when the app is next in front.
+    // If it stops again within 30 seconds of loading, shows an error instead of reloading over and over.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         NSLog("The game web content process terminated.")
         if let lastFinishedAt, ProcessInfo.processInfo.systemUptime - lastFinishedAt >= 30 {
@@ -138,10 +159,12 @@ final class WebGame: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
         #endif
     }
 
+    // The app is in front again: do a reload that was waiting for that.
     @objc private func appDidBecomeActive() {
         recoverIfNeeded()
     }
 
+    // Reloads the game if it stopped and hasn't been reloaded yet.
     private func recoverIfNeeded() {
         guard recoveryPending else { return }
         recoveryPending = false
@@ -149,12 +172,15 @@ final class WebGame: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
         loadGame()
     }
 
+    // Shows why loading failed, unless it was only cancelled.
     private func showLoadError(_ error: Error) {
         guard (error as NSError).code != NSURLErrorCancelled else { return }
         isLoading = false
         loadError = error.localizedDescription
     }
 
+    // Decides what a link may do: Back Up starts a download, the game's own files open here, and web links open in the browser.
+    // Anything else is blocked.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if action.shouldPerformDownload {
             decisionHandler(.download)
@@ -182,6 +208,7 @@ final class WebGame: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
     }
 
     #if os(macOS)
+    // The Mac's file picker, for Restore and custom art. (The iPhone brings its own.)
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
         let panel = NSOpenPanel()
@@ -199,18 +226,22 @@ final class WebGame: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
     }
     #endif
 
+    // Downloads files that the web view can't show.
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         decisionHandler(response.canShowMIMEType ? .allow : .download)
     }
 
+    // A link became a download (Back Up): follow it here.
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         download.delegate = self
     }
 
+    // A file that can't be shown became a download: follow it here.
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         download.delegate = self
     }
 
+    // Picks where a download goes: a new temporary folder of its own.
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         do {
@@ -227,6 +258,8 @@ final class WebGame: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
         }
     }
 
+    // A download is ready: asks where to save it (Mac) or opens the share sheet (iPhone), then removes the temporary copy.
+    // The Mac also tells the game whether it was saved.
     func downloadDidFinish(_ download: WKDownload) {
         guard let directory = downloadDirectories.removeValue(forKey: ObjectIdentifier(download)) else {
             downloadError = "The downloaded file could not be found."
@@ -300,6 +333,7 @@ final class WebGame: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
         }
     }
 
+    // A download failed: cleans up and says so.
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         if let directory = downloadDirectories.removeValue(forKey: ObjectIdentifier(download)) {
             do {
@@ -315,6 +349,7 @@ final class WebGame: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
     }
 
     #if os(macOS)
+    // Tells the game whether the backup was saved, for the note under its Back Up button (window.onBackupSaved in game.js).
     private func reportBackupSaved(_ saved: Bool) {
         webView.evaluateJavaScript("window.onBackupSaved(\(saved))") { _, error in
             if let error {
@@ -323,6 +358,7 @@ final class WebGame: NSObject, ObservableObject, WKNavigationDelegate, WKUIDeleg
         }
     }
 
+    // Removes a download's temporary folder.
     private func removeTemporaryDownload(_ directory: URL) {
         do {
             try FileManager.default.removeItem(at: directory)

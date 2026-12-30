@@ -1,3 +1,4 @@
+// Tests for opening Settings from the Mac app's menu. Run with: node --test tests/native-settings.test.js
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,6 +11,8 @@ const end = source.indexOf('// ---------- boot ----------', start);
 assert.ok(start >= 0 && end > start);
 const settingsSource = source.slice(start, end);
 
+// openNativeSettings() cut out of game.js, with stand-ins for the rest of the game: on the board with nothing in the way,
+// unless `overrides` says otherwise. -> { context, calls: what it did }
 function harness(overrides = {}) {
   const calls = [];
   const context = {

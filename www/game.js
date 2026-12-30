@@ -1228,7 +1228,7 @@ function nudge(cards) {
 // ---------- hint ----------
 // A hint follows a winning line when one is known. Otherwise it's the next useful move (KSolver.nextMove, which can't go
 // in circles), with a note that a win isn't certain. The note shows once, then again after an undo or after leaving a
-// winning line.
+// winning line. With Settings -> Winning-path hints only, nothing but a winning line is suggested.
 const NO_SURE_WIN = 'No sure win from here';
 //   hinting: waiting for the solver      unsureSeed: the game (its S.seed) the note was last shown in
 //   hintPlan: the line being followed: { key: the board it's for, next: the board once its hint is played,
@@ -1419,7 +1419,7 @@ function exportBackup() {
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   backupNote(window.awesomeNativeMac ? 'Choose where to save your backup.' : 'Backup saved to your downloads.');
 }
-// called by the Android app once the file is saved (or the player backed out)
+// called by the Android and Mac apps once the file is saved (or the player backed out)
 window.onBackupSaved = ok => backupNote(ok ? 'Backup saved.' : 'Backup not saved.');
 // Restore: asks for a file, which then goes to onBackupPicked()
 function importBackup() {
@@ -1606,6 +1606,8 @@ window.androidBack = function () {
   return false;
 };
 
+// The Mac app's Settings menu item (WebGame.swift calls this): shows Settings from any screen, even the splash. -> false if
+// something is in the way: a pop-up, the art editor, a deal or auto-finish.
 window.openNativeSettings = function () {
   if (dialogOpen() || !$('#cropper').classList.contains('hidden') || dealing() || finishing) return false;
   if (current === 'splash' && turning) {

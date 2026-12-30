@@ -1,5 +1,6 @@
 import SwiftUI
 
+// The iPhone and Mac apps: a window around the web game in www/ (WebGame.swift runs the game itself).
 @main
 struct AwesomeSolitaireApp: App {
     @StateObject private var game = WebGame()
@@ -7,6 +8,7 @@ struct AwesomeSolitaireApp: App {
     @Environment(\.openWindow) private var openWindow
     #endif
 
+    // The window. On the Mac it can be resized, and the app menu gets a Settings item (Command-comma).
     var body: some Scene {
         #if os(macOS)
         Window("Awesome Solitaire Mac", id: "game") {
@@ -32,6 +34,7 @@ struct AwesomeSolitaireApp: App {
         #endif
     }
 
+    // The game, with a loading message, a load error with a Try again button, or an alert on top when needed.
     private var gameContent: some View {
         ZStack {
             Color.black.ignoresSafeArea()

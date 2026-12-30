@@ -1,3 +1,4 @@
+// Tests for the note under the Back Up button, on the Mac and elsewhere. Run with: node --test tests/backup-status.test.js
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,6 +11,8 @@ const end = source.indexOf('function importBackup()', start);
 assert.ok(start >= 0 && end > start);
 const exportSource = source.slice(start, end);
 
+// exportBackup() cut out of game.js, with stand-ins for the page around it. mac: pretend to be in the Mac app.
+// -> { context, notes: what the note has said so far }
 function harness(mac) {
   const notes = [];
   const context = {
