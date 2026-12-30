@@ -10,9 +10,11 @@
 		A00000000000000000000001 /* App/AwesomeSolitaireApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000001 /* App/AwesomeSolitaireApp.swift */; };
 		A00000000000000000000002 /* App/WebGame.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000002 /* App/WebGame.swift */; };
 		A00000000000000000000003 /* www in Resources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000004 /* www */; };
+		A00000000000000000000004 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000005 /* Assets.xcassets */; };
 		A00000000000000000000005 /* App/AwesomeSolitaireApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000001 /* App/AwesomeSolitaireApp.swift */; };
 		A00000000000000000000006 /* App/WebGame.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000002 /* App/WebGame.swift */; };
 		A00000000000000000000007 /* www in Resources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000004 /* www */; };
+		A00000000000000000000008 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000005 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -20,6 +22,7 @@
 		B00000000000000000000002 /* App/WebGame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/WebGame.swift; sourceTree = "<group>"; };
 		B00000000000000000000003 /* Awesome Solitaire.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Awesome Solitaire.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		B00000000000000000000004 /* www */ = {isa = PBXFileReference; lastKnownFileType = folder; name = www; path = ../www; sourceTree = "<group>"; };
+		B00000000000000000000005 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = App/Assets.xcassets; sourceTree = "<group>"; };
 		B00000000000000000000006 /* Awesome Solitaire Mac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Awesome Solitaire Mac.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -47,6 +50,7 @@
 				B00000000000000000000001 /* App/AwesomeSolitaireApp.swift */,
 				B00000000000000000000002 /* App/WebGame.swift */,
 				B00000000000000000000004 /* www */,
+				B00000000000000000000005 /* Assets.xcassets */,
 				D00000000000000000000002 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -139,6 +143,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A00000000000000000000003 /* www in Resources */,
+				A00000000000000000000004 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -147,6 +152,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A00000000000000000000007 /* www in Resources */,
+				A00000000000000000000008 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -195,6 +201,7 @@
 		F00000000000000000000005 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -215,6 +222,7 @@
 		F00000000000000000000006 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -235,6 +243,7 @@
 		F00000000000000000000008 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 			CODE_SIGN_IDENTITY = "-";
 			CODE_SIGN_STYLE = Manual;
 			CURRENT_PROJECT_VERSION = 1;
@@ -253,6 +262,7 @@
 		F00000000000000000000009 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 			CODE_SIGN_IDENTITY = "-";
 			CODE_SIGN_STYLE = Manual;
 			CURRENT_PROJECT_VERSION = 1;

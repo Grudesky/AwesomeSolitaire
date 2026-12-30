@@ -58,7 +58,7 @@ The game runs inside the phone's built-in web viewer (Android System WebView), s
 
 **In a browser:** open `www/index.html` (or serve the folder). Use a phone-sized window.
 
-**iPhone and Mac:** Open `apple/AwesomeSolitaire.xcodeproj` in Xcode. Select **Awesome Solitaire** for iOS 17 or later, or **Awesome Solitaire Mac** for macOS 13 or later. The Mac app has a resizable window and **Settings…** in its app menu (Command-comma). The apps bundle `www/` and run offline. The project uses the default app icon; maintainers can provide one separately.
+**iPhone and Mac:** Open `apple/AwesomeSolitaire.xcodeproj` in Xcode. Select **Awesome Solitaire** for iOS 17 or later, or **Awesome Solitaire Mac** for macOS 13 or later. The Mac app has a resizable window and **Settings…** in its app menu (Command-comma). The apps bundle `www/` and run offline.
 
 For a physical iPhone, select your signing team and a unique bundle identifier in Xcode, connect and unlock the device, and enable Developer Mode if prompted. No App Store submission is required. The iPhone and Mac use separate local storage; use **Stats → Back Up** and **Restore** to transfer saved games and settings. Custom art is not included in backups. Deleting the app or its local web data may remove saved games. The iPhone share sheet may be canceled after the game reports its backup downloaded. Device motion, haptics, audio and file pickers should be tested on a physical iPhone.
 
