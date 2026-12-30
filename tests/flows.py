@@ -567,11 +567,53 @@ async def t_stars_toggle(b):
         check('Stars in game: on by default; turning it off hides only the game stars', checked and on != 'none' and off == 'none' and menu != 'none', [checked, on, off, menu])
 
 
+async def t_panel_scroll_and_margins(b):
+    """Scrollable panels keep content below Back and inset from the frame."""
+    async with App(b) as a:
+        for width, height in [(320, 480), (393, 760), (430, 830), (844, 350)]:
+            await a.pg.set_viewport_size({'width': width, 'height': height})
+            await a.pg.wait_for_timeout(200)
+            for panel in ['settings', 'stats', 'help']:
+                await a.ev(f"__T.show('{panel}')")
+                geometry = await a.pg.evaluate("""panel => {
+                    const root = document.getElementById(panel), stage = root.querySelector('.stage');
+                    const back = root.querySelector('.back'), s = stage.getBoundingClientRect(), b = back.getBoundingClientRect();
+                    const u = parseFloat(getComputedStyle(document.getElementById('app')).getPropertyValue('--u'));
+                    const target = panel === 'settings' ? root.querySelector('.toggle input') :
+                        panel === 'stats' ? root.querySelector('.st-row') : root.querySelector('#help-body p');
+                    const inset = target.getBoundingClientRect().left - s.left - parseFloat(getComputedStyle(stage).paddingLeft);
+                    stage.scrollTop = stage.scrollHeight;
+                    const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+                    return { gap: s.top - b.bottom, inset: inset / u, back: hit === back,
+                             bottom: stage.lastElementChild.getBoundingClientRect().bottom <= s.bottom + 1,
+                             overflow: stage.scrollWidth > stage.clientWidth + 1 };
+                }""", panel)
+                ok = geometry['gap'] >= -1 and geometry['inset'] >= 9.5 and geometry['back'] and geometry['bottom'] and not geometry['overflow']
+                check(f'{panel} at {width}x{height}: Back clear, margins inset, bottom reachable', ok, geometry)
+                await a.pg.click(f'#{panel} .back')
+                await a.pg.wait_for_timeout(700)
+                check(f'{panel} at {width}x{height}: Back returns to menu after scrolling', await a.ev("__T.current === 'menu'"))
+            await a.ev("__T.show('settings')")
+            rows = await a.ev("""(() => {
+                const stage = document.querySelector('#settings .stage');
+                return [false, true].every(set => [...stage.querySelectorAll('.custom-row')].every(row => {
+                    row.classList.toggle('set', set);
+                    const bounds = row.getBoundingClientRect();
+                    return [...row.children].every(el => {
+                        const rect = el.getBoundingClientRect();
+                        return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 && el.scrollWidth <= el.clientWidth + 1;
+                    });
+                }));
+            })()""")
+            check(f'custom-art rows at {width}x{height}: labels and controls fit with Reset shown or hidden', rows)
+        check('no page errors (panel layout)', not a.errors, a.errors)
+
+
 async def main():
     """runs every test in one browser and prints the results"""
     async with async_playwright() as p:
         b = await p.chromium.launch(executable_path='/usr/bin/google-chrome')
-        tests = [t_autofinish_and_win, t_win_newgame_respects_winnable, t_screen_turn_race, t_mode_double_switch, t_stale_hint, t_hints_are_legal,
+        tests = [t_panel_scroll_and_margins, t_autofinish_and_win, t_win_newgame_respects_winnable, t_screen_turn_race, t_mode_double_switch, t_stale_hint, t_hints_are_legal,
                  t_hints_without_a_win, t_hint_leaves_menu_open, t_play_keeps_chosen_deals,
                  t_restart_and_daily, t_back_button, t_scoring_no_farming, t_settings_persist, t_mode_switch_started_game, t_old_save, t_timer,
                  t_rotation, t_backup_bad_file, t_reset_stats, t_first_launch_and_panels, t_menu_pan, t_full_game_wins, t_debug_win, t_baby_mode, t_new_game_dialog_counts_loss, t_custom_art, t_stars_toggle]
