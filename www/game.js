@@ -1415,7 +1415,7 @@ function exportBackup() {
   if (window.AndroidFiles) { window.AndroidFiles.save(name, text); return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  backupNote('Backup saved to your downloads.');
+  backupNote(window.awesomeNativeMac ? 'Choose where to save your backup.' : 'Backup saved to your downloads.');
 }
 // called by the Android app once the file is saved (or the player backed out)
 window.onBackupSaved = ok => backupNote(ok ? 'Backup saved.' : 'Backup not saved.');
@@ -1604,6 +1604,18 @@ window.androidBack = function () {
   return false;
 };
 
+window.openNativeSettings = function () {
+  if (dialogOpen() || !$('#cropper').classList.contains('hidden') || dealing() || finishing) return false;
+  if (current === 'splash' && turning) {
+    $('#splash').getAnimations().forEach(animation => animation.cancel());
+    turning = false;
+    queuedShow = null;
+  }
+  stopFx();
+  show('settings', false);
+  return true;
+};
+
 // ---------- boot ----------
 makeEls();
 wire();
@@ -1618,7 +1630,7 @@ startTimer();
 Stars.start();
 // splash: the original's AWESOME card, which turns over to become the menu
 show('splash');
-setTimeout(() => show('menu', true), 1300);
+setTimeout(() => { if (current === 'splash' && !turning) show('menu', true); }, 1300);
 if (wantsSolvedDeal()) prefetchWinnable(settings.mode);
 // test hook for the automated test suite; only present when the page is opened with #test
 if (location.hash === '#test') window.__T = { get S() { return S; }, get positions() { return positions; }, get undoLen() { return undoStack.length; },
