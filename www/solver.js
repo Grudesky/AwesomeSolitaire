@@ -27,6 +27,7 @@ function KSolverFactory(root) {
   //   ['tt', from, to, count, flipped]    the last `count` cards of a column onto another
   //   ['wf', p, was, card]                a deck card to its foundation
   //   ['wt', p, was, column]              a deck card onto a column
+  //   ['ft', foundation, card, column]    a foundation's top card back onto a column (only from recoveryPath())
   // p is the card's place among the deck cards still in play, counting in draw order from 1. Getting it to the top of the
   // waste (drawing, and turning the deck over if needed) is up to the player. flipped and was are only for undoing; moves
   // from blindPath() and nextMove() leave them out, along with the card of a 'wf'.
@@ -241,7 +242,8 @@ function KSolverFactory(root) {
   // does that player win this deal? If so, it's one for Baby Mode
   const blindWin = (deck, mode) => !!blindPath(start(deck, mode));
 
-  // Try one foundation-to-tableau recovery move, retaining only continuations proven to win.
+  // For hints when solve() finds no win, since it never takes a card back off a foundation: tries each such move, sharing
+  // the budget between them. -> that move and the winning line after it, in solve()'s format, or null.
   function recoveryPath(g, budget) {
     const candidates = [];
     for (let f = 0; f < 4; f++) {
