@@ -209,7 +209,7 @@ function state() {
 function hintHarness(game, responses, finishPlan = null) {
   const calls = { solver: 0, flashes: [], dialogs: [], callouts: [], menuOpen: false };
   const context = {
-    S: game, undoStack: ['previous move'], finishing: false, drag: null, current: 'game',
+    S: game, settings: { winningHints: false }, undoStack: ['previous move'], finishing: false, drag: null, current: 'game',
     HINT_BUDGET: 60000, dealing: () => false, top: a => a[a.length - 1],
     dialogOpen: () => calls.menuOpen, callout: t => calls.callouts.push(t),
     locate: c => {
@@ -296,16 +296,83 @@ test('a complete auto-finish plan supplies a hint when the solver returns an emp
   assert.equal(JSON.stringify(calls.flashes[0]), JSON.stringify({ cards: [0], found: 0 }));
 });
 
+test('winning-path-only mode suppresses uncertain hints without claiming the position is unwinnable', async () => {
+  const game = state();
+  game.tab[0] = [0]; game.started = true;
+  const { context, calls } = hintHarness(game, []);
+  context.settings.winningHints = true;
+  context.Solver.run = async () => ({ path: [['tf', 0, 0]], wins: false });
+  await context.showHint();
+  assert.equal(calls.flashes.length, 0);
+  assert.equal(calls.dialogs[0][0], 'No winning path found');
+  assert.match(calls.dialogs[0][1], /Could not verify.*Undo or Restart Deal/);
+  assert.equal(calls.callouts.length, 0);
+});
+
+test('winning-path-only mode offers only available recovery choices when no path is found', async () => {
+  const game = state();
+  game.verified = false; game.started = false;
+  const { context, calls } = hintHarness(game, [null]);
+  context.settings.winningHints = true; context.undoStack = [];
+  await context.showHint();
+  assert.equal(calls.dialogs[0][0], 'No winning path found');
+  assert.match(calls.dialogs[0][1], /Try New Game/);
+  assert.doesNotMatch(calls.dialogs[0][1], /Undo|Restart Deal|unwinnable/);
+});
+
+test('winning-path-only mode searches again instead of reusing a cached uncertain hint', async () => {
+  const game = state();
+  game.tab[0] = [0];
+  const { context, calls } = hintHarness(game, []);
+  context.Solver.run = async () => {
+    calls.solver++;
+    return { path: [['tf', 0, 0]], wins: calls.solver > 1 };
+  };
+  await context.showHint();
+  context.settings.winningHints = true;
+  await context.showHint();
+  assert.equal(calls.solver, 2);
+  assert.equal(calls.flashes.length, 2);
+  assert.equal(calls.dialogs.length, 0);
+});
+
+test('turning on winning-path-only mode while a hint is pending suppresses an uncertain result', async () => {
+  const game = state();
+  game.tab[0] = [0];
+  const { context, calls } = hintHarness(game, []);
+  let resolve;
+  context.Solver.run = () => new Promise(r => { resolve = r; });
+  const pending = context.showHint();
+  context.settings.winningHints = true;
+  resolve({ path: [['tf', 0, 0]], wins: false });
+  await pending;
+  assert.equal(calls.flashes.length, 0);
+  assert.equal(calls.dialogs[0][0], 'No winning path found');
+});
+
+test('winning-path-only mode preserves solver errors and complete auto-finish hints', async () => {
+  const game = state();
+  game.tab[0] = [0];
+  const failed = hintHarness(game, ['error']);
+  failed.context.settings.winningHints = true;
+  await failed.context.showHint();
+  assert.equal(failed.calls.dialogs[0][0], 'Hint unavailable');
+  const finish = hintHarness(game, [[]], [['tab', 0, 0]]);
+  finish.context.settings.winningHints = true;
+  await finish.context.showHint();
+  assert.equal(JSON.stringify(finish.calls.flashes[0]), JSON.stringify({ cards: [0], found: 0 }));
+});
+
 // the hint job from game.js's solver worker
 const hintSearch = vm.runInNewContext(section('const ops = K => ({', '  function get() {') + 'ops', {})(solver).hint;
 // Deals a game that can be played by following game.js's own hints through its own rules, checking each move on the way.
 // -> { context, notes: callouts shown, follow: play one hint, finish: play them all, undo }
-function hintPlayer(deck, mode, { verified = true, daily = null, budget = 60000 } = {}) {
+function hintPlayer(deck, mode, { verified = true, daily = null, budget = 60000, winningHints = false } = {}) {
   const layout = solver.layout(deck), game = state(), notes = [];
   Object.assign(game, { mode, verified, daily, deck, tab: layout.tab, stock: layout.stock, started: false, seed: 1, fan: 0, moves: 0 });
   game.up.fill(false); game.tab.forEach(t => { game.up[t[t.length - 1]] = true; });
   const context = {
-    S: game, undoStack: [], finishing: false, drag: null, current: 'game',
+    S: game, settings: { winningHints }, undoStack: [], finishing: false, drag: null, current: 'game',
     HINT_BUDGET: budget, DAILY_BUDGET: 100000, dealing: () => false, dialogOpen: () => false,
     Solver: { run: async (_op, args) => hintSearch(args) },
     flashHint: h => { context.hint = h; },
@@ -353,6 +420,12 @@ const seeds = (count, want) => { const out = []; for (let s = 1; out.length < co
 for (const mode of [1, 3]) {
   test(`hints lead a winnable Draw ${mode} deal to a win without repeating a board`, async () => {
     const player = hintPlayer(seeds(1, d => solver.solveDeck(d, mode, 60000))[0], mode);
+    assert.ok(await player.finish(), player.context.message);
+    assert.equal(player.notes.length, 0);
+  });
+
+  test(`winning-path-only hints lead a Draw ${mode} deal to a win`, async () => {
+    const player = hintPlayer(seeds(1, d => solver.solveDeck(d, mode, 60000))[0], mode, { winningHints: true });
     assert.ok(await player.finish(), player.context.message);
     assert.equal(player.notes.length, 0);
   });

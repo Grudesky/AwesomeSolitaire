@@ -34,7 +34,7 @@ const LS = {
   set(k, v) { try { localStorage.setItem('aws.' + k, JSON.stringify(v)); } catch (e) {} }
 };
 // saved settings on top of the defaults (new players start on Draw 3)
-const settings = Object.assign({ flavor: 'awesome', mode: 3, autofinish: false, lefty: false, hires: true, sound: true, haptics: true, winnable: false, baby: false, stars: true }, LS.get('settings', {}));
+const settings = Object.assign({ flavor: 'awesome', mode: 3, autofinish: false, lefty: false, hires: true, sound: true, haptics: true, winnable: false, winningHints: false, baby: false, stars: true }, LS.get('settings', {}));
 if (!FLAVORS.includes(settings.flavor)) settings.flavor = 'awesome';
 window.Sfx && (Sfx.enabled = settings.sound); window.Haptic && (Haptic.enabled = settings.haptics);
 // sfx plays a sound and buzz a haptic pattern (sound.js). Card sounds only play while the game is on screen, so a
@@ -1262,8 +1262,10 @@ async function showHint() {
   const g = { tab: S.tab.map(t => t.slice()), down: S.tab.map(t => t.filter(c => !S.up[c]).length), stock: S.stock.slice(),
               waste: S.waste.slice(), found: S.found.map(f => f.length), mode: S.mode };
   let path = null, failed = false, unsure = false;
-  if (hintPlan && hintPlan.key === asked) path = hintPlan.path;
-  else if (hintPlan && hintPlan.next === asked) path = hintPlan.path.slice(hintPlan.stock ? 0 : 1);
+  if (hintPlan && (!settings.winningHints || !hintPlan.unsure)) {
+    if (hintPlan.key === asked) path = hintPlan.path;
+    else if (hintPlan.next === asked) path = hintPlan.path.slice(hintPlan.stock ? 0 : 1);
+  }
   if (path && path.length) unsure = hintPlan.unsure;
   else {
     // daily deals are proven with a bigger budget, so their hints need the same one to find that win again
@@ -1275,7 +1277,7 @@ async function showHint() {
   hinting = false;
   // the player moved, left, or opened a menu while we were thinking
   if (!S || hintLayoutKey(S) !== asked || current !== 'game' || dialogOpen()) return;
-  let h = path && path.length ? hintFromOp(path[0], g) : null;
+  let h = path && path.length && (!settings.winningHints || !unsure) ? hintFromOp(path[0], g) : null;
   if (h) {
     hintPlan = { key: asked, next: hintNextLayout(h), path, stock: !!h.stock, unsure };
     if (!unsure) unsureSeed = null;
@@ -1297,6 +1299,11 @@ async function showHint() {
     }
     // only name things the player can do right now (Restart Deal isn't offered until a move has been made)
     const tries = [undoStack.length && 'Undo', S.verified && S.started ? 'Restart Deal' : 'New Game'].filter(Boolean).join(' or ');
+    if (settings.winningHints) {
+      dialog('No winning path found', `Could not verify a winning path from this position. Try ${tries}, or turn off Winning-path hints only in Settings.`,
+        [{ img: 'ok-button', ok: true, tap: closeDialog }]);
+      buzz('invalid'); return;
+    }
     dialog('No useful moves', `${S.verified ? 'This deal can be won, but it' : 'It'} looks like there's no way forward from here. Try ${tries}.`,
       [{ img: 'ok-button', ok: true, tap: closeDialog }]);
     buzz('invalid'); return;
@@ -1362,6 +1369,7 @@ function renderSettings() {
   $('#opt-lefty').checked = settings.lefty;
   $('#opt-hires').checked = settings.hires;
   $('#opt-sound').checked = settings.sound; $('#opt-haptics').checked = settings.haptics; $('#opt-winnable').checked = settings.winnable; $('#opt-baby').checked = !!settings.baby;
+  $('#opt-winning-hints').checked = !!settings.winningHints;
   $('#opt-debugwin').checked = !!settings.debugWin;
   $('#opt-stars').checked = settings.stars !== false;
   [['back', Custom.back], ['bg', Custom.bg]].forEach(([k, u]) => {
@@ -1476,6 +1484,7 @@ function wire() {
   $('#opt-debugwin').addEventListener('change', e => { settings.debugWin = e.target.checked; saveSettings(); });
   $('#opt-haptics').addEventListener('change', e => { settings.haptics = Haptic.enabled = e.target.checked; saveSettings(); buzz('place'); });
   $('#opt-winnable').addEventListener('change', e => { settings.winnable = e.target.checked; saveSettings(); if (e.target.checked) prefetchWinnable(settings.mode); });
+  $('#opt-winning-hints').addEventListener('change', e => { settings.winningHints = e.target.checked; saveSettings(); });
   $('#opt-baby').addEventListener('change', e => { settings.baby = e.target.checked; saveSettings(); if (e.target.checked) prefetchWinnable(settings.mode); });
   $('#btn-hint').addEventListener('click', showHint);
   wireImgBtn($('#backup-stats'), exportBackup);
