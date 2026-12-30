@@ -30,6 +30,7 @@ A personal rebuild of **Awesome Solitaire** by Wolter Group (iPhone/iPod touch, 
 | `www/img/` | Original assets decoded from the IPA (iOS "crushed" PNGs and PVRTC textures converted to normal PNG/JPG) |
 | `www/img/hd/` | AI-upscaled versions (Real-ESRGAN) for 1440p screens. Toggle: Settings → High-resolution art |
 | `android/` | Android Studio / Gradle project. `www/` is copied into the APK's assets at build time |
+| `apple/` | Xcode project for the iPhone and Mac apps, using the same bundled `www/` game |
 | `tools/convert.py` | Decodes an IPA's `.app` folder (CgBI PNGs, PVRTC `.pvr`, binary plists) |
 | `tools/add_flavor.py` | Makes a new flavor (card sheet, Settings button, background) from a card-back picture and a background picture |
 | `tools/upscale.py` | Alpha-aware, colour-preserving Real-ESRGAN upscaler used to make `img/hd/` |
@@ -57,6 +58,15 @@ The game runs inside the phone's built-in web viewer (Android System WebView), s
 ## Running
 
 **In a browser:** open `www/index.html` (or serve the folder). Use a phone-sized window.
+
+**iPhone and Mac:** Open `apple/AwesomeSolitaire.xcodeproj` in Xcode. Select **Awesome Solitaire** for iOS 17 or later, or **Awesome Solitaire Mac** for macOS 13 or later. The Mac app has a resizable window and **Settings…** in its app menu (Command-comma). The apps bundle `www/` and run offline.
+
+For a physical iPhone, select your signing team and a unique bundle identifier in Xcode, connect and unlock the device, and enable Developer Mode if prompted. No App Store submission is required. The iPhone and Mac use separate local storage; use **Stats → Back Up** and **Restore** to transfer saved games and settings. Custom art is not included in backups. Deleting the app or its local web data may remove saved games. The iPhone share sheet may be canceled after the game reports its backup downloaded. Device motion, haptics, audio and file pickers should be tested on a physical iPhone.
+
+```sh
+xcodebuild -project apple/AwesomeSolitaire.xcodeproj -scheme "Awesome Solitaire" -configuration Debug -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project apple/AwesomeSolitaire.xcodeproj -scheme "Awesome Solitaire Mac" -configuration Debug -destination 'platform=macOS' build
+```
 
 **Android build:**
 
@@ -93,6 +103,7 @@ Needs Python with Playwright and Chrome (`pip install playwright`).
 
 ```sh
 node --test tests/verified-deals-hints.test.js # focused solver, hint and deal regressions
+node --test tests/backup-status.test.js tests/native-settings.test.js # Apple wrapper integration
 python tests/flows.py                          # scripted checks: screens, dialogs, deals, hints, auto-finish, wins, stats, saves, rotation
 python tests/fuzz.py 500 1 portrait 1 0        # random taps/drags/draws/undos/reloads vs an independent rules model
 python tests/fuzz.py 500 2 landscape 3 1       # args: actions seed portrait|landscape draw(1|3) deck-on-left(0|1)
