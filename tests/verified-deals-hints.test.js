@@ -217,6 +217,9 @@ function hintHarness(game, responses, finishPlan = null) {
         const j = game.tab[i].indexOf(c);
         if (j >= 0) return { pile: 'tab', i, j };
       }
+      for (let i = 0; i < game.found.length; i++) {
+        if (game.found[i].includes(c)) return { pile: 'found', i };
+      }
       return { pile: 'waste', i: 0 };
     },
     Solver: { run: async () => {
@@ -275,6 +278,20 @@ test('following a verified hint keeps its winning path, including stock draws', 
   await context.showHint();
   assert.equal(calls.solver, 1);
   assert.equal(JSON.stringify(calls.flashes[1]), JSON.stringify({ cards: [0], found: 0 }));
+});
+
+test('following a foundation recovery hint keeps the verified path', async () => {
+  const game = state();
+  game.tab[1] = [18];
+  game.found[3] = [39, 40, 41, 42, 43];
+  const { context, calls } = hintHarness(game, [[['ft', 3, 43, 1], ['tf', 1, 43, false]]]);
+  context.settings.winningHints = true;
+  await context.showHint();
+  assert.equal(JSON.stringify(calls.flashes[0]), JSON.stringify({ cards: [43], col: 1 }));
+  game.tab[1].push(game.found[3].pop());
+  await context.showHint();
+  assert.equal(calls.solver, 1);
+  assert.equal(JSON.stringify(calls.flashes[1]), JSON.stringify({ cards: [43], found: 3 }));
 });
 
 test('a changed position discards the old solver path', async () => {
@@ -416,6 +433,31 @@ function hintPlayer(deck, mode, { verified = true, daily = null, budget = 60000,
 }
 // the first `count` shuffles that pass a test, always the same ones
 const seeds = (count, want) => { const out = []; for (let s = 1; out.length < count; s++) if (want(solver.seededDeck(s))) out.push(solver.seededDeck(s)); return out; };
+
+test('verified hints recover the affected position and lead to a win', async () => {
+  const position = {
+    tab: [[25,37,23,35,8,46,19,31,4,29,15],[36,22,34,7,45,18],[32,5,30,3],[50],[33],[20,38,9,14,51],[24,10,2,44,16]],
+    down: [0,0,0,0,0,4,4], stock: [], waste: [21,6,49,48,12,47,11,17],
+    found: [2,1,3,5], mode: 3,
+  };
+  const result = hintSearch([position, 60000]);
+  assert.equal(result.wins, true);
+  assert.deepEqual(Array.from(result.path[0]), ['ft', 3, 43, 1]);
+  const player = hintPlayer(solver.seededDeck(1), 3, { winningHints: true });
+  const game = player.context.S;
+  game.tab = position.tab;
+  game.stock = position.stock;
+  game.waste = position.waste;
+  game.found = position.found.map((count, suit) => Array.from({ length: count }, (_, rank) => suit * 13 + rank));
+  game.up.fill(true);
+  game.tab.forEach((column, i) => column.slice(0, position.down[i]).forEach(card => { game.up[card] = false; }));
+  game.fan = 1;
+  game.moves = 54;
+  assert.ok(await player.follow());
+  assert.equal(game.found[3].length, 4);
+  assert.equal(game.tab[1][game.tab[1].length - 1], 43);
+  assert.ok(await player.finish(), player.context.message);
+});
 
 for (const mode of [1, 3]) {
   test(`hints lead a winnable Draw ${mode} deal to a win without repeating a board`, async () => {

@@ -350,7 +350,7 @@ const Solver = (() => {
     easy: ([mode]) => K.easyDeck(mode),
     // a winning line if one turns up (the Baby Mode player's, else the solver's), otherwise just the next useful move
     hint: ([g, budget]) => {
-      const path = K.blindPath(g) || K.solve(g, budget, true), next = path ? null : K.nextMove(g);
+      const path = K.blindPath(g) || K.solve(g, budget, true) || K.recoveryPath(g, budget), next = path ? null : K.nextMove(g);
       return { path: path || (next ? [next] : null), wins: !!path };
     },
   });
@@ -1248,7 +1248,8 @@ function hintNextLayout(h) {
     }
   } else {
     const src = locate(h.cards[0]);
-    const cards = src.pile === 'tab' ? g.tab[src.i].splice(src.j) : [g.waste.pop()];
+    const cards = src.pile === 'tab' ? g.tab[src.i].splice(src.j) :
+      [src.pile === 'found' ? g.found[src.i].pop() : g.waste.pop()];
     if (h.found != null) g.found[h.found].push(...cards); else g.tab[h.col].push(...cards);
     for (const t of g.tab) if (t.length && !g.up[top(t)]) g.up[top(t)] = true;
   }
@@ -1314,6 +1315,7 @@ async function showHint() {
 // For a deck card that isn't on top of the waste yet it's { stock: true }: draw.
 function hintFromOp(u, g) {
   if (u[0] === 'tf') return { cards: [u[2]], found: (u[2] / 13) | 0 };
+  if (u[0] === 'ft') return { cards: [u[2]], col: u[3] };
   if (u[0] === 'tt') { const [, a, b, n] = u; return { cards: S.tab[a].slice(S.tab[a].length - n), col: b }; }
   // talon plays: the card is T[p-1] in the solver's draw-order list (waste, then stock reversed)
   const T = g.waste.concat(g.stock.slice().reverse()), c = T[u[1] - 1];

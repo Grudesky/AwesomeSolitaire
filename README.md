@@ -46,6 +46,7 @@ A personal rebuild of **Awesome Solitaire** by Wolter Group (iPhone/iPod touch, 
 - Saves your game if Android closes the app; the back button returns to the menu
 - Winnable, Baby Mode and Daily deals are proven winnable before they're dealt. Hints follow a winning line when one is known, and otherwise suggest the next useful move
 - Settings → Winning-path hints only turns off those unverified suggestions. If no winning path is found from the current position, the game says so; that doesn't mean the position is unwinnable. Off by default
+- Hints can suggest moving a card from a foundation back to the tableau when that move has a verified winning continuation
 
 ## Android versions
 
