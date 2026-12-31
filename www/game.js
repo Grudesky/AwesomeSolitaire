@@ -1365,8 +1365,8 @@ const dialogOpen = () => !$('#dialog').classList.contains('hidden');   // is a p
 // ---------- settings / stats / help ----------
 // makes the Settings screen match the settings
 function renderSettings() {
-  $$('[data-flavor]').forEach(b => setBtnImg(b, b.dataset.flavor + (settings.flavor === b.dataset.flavor ? '-on' : '-off')));
-  $$('[data-mode]').forEach(b => setBtnImg(b, 'draw' + b.dataset.mode + (settings.mode === +b.dataset.mode ? '-on' : '-off')));
+  $$('[data-flavor]').forEach(b => setBtnImg(b.querySelector('.opt-art'), b.dataset.flavor + (settings.flavor === b.dataset.flavor ? '-on' : '-off')));
+  $$('[data-mode]').forEach(b => setBtnImg(b.querySelector('.opt-art'), 'draw' + b.dataset.mode + (settings.mode === +b.dataset.mode ? '-on' : '-off')));
   $('#opt-autofinish').checked = settings.autofinish;
   $('#opt-lefty').checked = settings.lefty;
   $('#opt-hires').checked = settings.hires;

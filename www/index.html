@@ -31,31 +31,34 @@
 
   <!-- ===== SETTINGS ===== -->
   <section id="settings" class="screen panel">
-    <button class="back imgbtn" data-img="back-button"></button>
     <div class="stars s1"></div>
     <div class="stars s2"></div>
-    <div class="stage">
+    <header class="panel-header">
+      <button class="back imgbtn" data-img="back-button" aria-label="Back"></button>
       <h1 class="title">Settings</h1>
+    </header>
+    <div class="stage">
+      <h2 class="label">Game mode</h2>
+      <div class="opts">
+        <button class="opt" data-mode="1"><span class="opt-art"></span></button>
+        <button class="opt" data-mode="3"><span class="opt-art"></span></button>
+      </div>
+      <p class="note" id="mode-note"></p>
       <h2 class="label">Flavor</h2>
       <div class="opts">
-        <button class="opt" data-flavor="awesome"></button>
-        <button class="opt" data-flavor="lofi"></button>
-        <button class="opt" data-flavor="mundane"></button>
+        <button class="opt" data-flavor="awesome"><span class="opt-art"></span></button>
+        <button class="opt" data-flavor="lofi"><span class="opt-art"></span></button>
+        <button class="opt" data-flavor="mundane"><span class="opt-art"></span></button>
       </div>
       <div class="opts more-flavors">
-        <button class="opt" data-flavor="aurora"></button>
-        <button class="opt" data-flavor="depths"></button>
+        <button class="opt" data-flavor="aurora"><span class="opt-art"></span></button>
+        <button class="opt" data-flavor="depths"><span class="opt-art"></span></button>
       </div>
       <h2 class="label">Custom art</h2>
       <div class="custom-row" data-custom="back"><span class="custom-name">Custom Card Back</span><div class="thumb thumb-back"></div><button class="txtbtn pick">Choose</button><button class="txtbtn clear">Reset</button></div>
       <div class="custom-row" data-custom="bg"><span class="custom-name">Custom Background</span><div class="thumb thumb-bg"></div><button class="txtbtn pick">Choose</button><button class="txtbtn clear">Reset</button></div>
       <p class="note" id="custom-note"></p>
-      <h2 class="label">Game mode</h2>
-      <div class="opts">
-        <button class="opt" data-mode="1"></button>
-        <button class="opt" data-mode="3"></button>
-      </div>
-      <p class="note" id="mode-note"></p>
+      <h2 class="label">Play options</h2>
       <label class="toggle"><input type="checkbox" id="opt-autofinish"> <span>Auto-finish automatically</span></label>
       <label class="toggle"><input type="checkbox" id="opt-lefty"> <span>Deck on the left</span></label>
       <label class="toggle"><input type="checkbox" id="opt-hires"> <span>High-resolution art</span></label>
@@ -71,11 +74,13 @@
 
   <!-- ===== STATS ===== -->
   <section id="stats" class="screen panel">
-    <button class="back imgbtn" data-img="back-button"></button>
     <div class="stars s1"></div>
     <div class="stars s2"></div>
-    <div class="stage">
+    <header class="panel-header">
+      <button class="back imgbtn" data-img="back-button" aria-label="Back"></button>
       <h1 class="title">Stats</h1>
+    </header>
+    <div class="stage">
       <div id="stats-body"></div>
       <button class="imgbtn wide" id="reset-stats" data-img="reset-button"></button>
       <div class="backup-row"><button class="txtbtn" id="backup-stats">Back Up</button><button class="txtbtn" id="restore-stats">Restore</button></div>
@@ -85,22 +90,26 @@
 
   <!-- ===== HELP ===== -->
   <section id="help" class="screen panel">
-    <button class="back imgbtn" data-img="back-button"></button>
     <div class="stars s1"></div>
     <div class="stars s2"></div>
-    <div class="stage scroll">
+    <header class="panel-header">
+      <button class="back imgbtn" data-img="back-button" aria-label="Back"></button>
       <h1 class="title">Help?</h1>
+    </header>
+    <div class="stage scroll">
       <div id="help-body"></div>
     </div>
   </section>
 
   <!-- ===== INFO ===== -->
   <section id="info" class="screen panel">
-    <button class="back imgbtn" data-img="back-button"></button>
     <div class="stars s1"></div>
     <div class="stars s2"></div>
-    <div class="stage">
+    <header class="panel-header">
+      <button class="back imgbtn" data-img="back-button" aria-label="Back"></button>
       <h1 class="title">Info</h1>
+    </header>
+    <div class="stage">
       <img class="wolter big" src="img/wolter.png" alt="">
       <p class="copyright">© 2010 Wolter Group New York, Inc.<br>Tactical Geometry Division<br>www.woltergroup.net<br><br>Please enjoy responsibly.<br><br>Awesome Solitaire™, the Awesome Diamond logo and the Wolter! logo are trademarks of Wolter Group New York, Inc.</p>
       <p class="note">Unofficial Android rebuild of Awesome Solitaire <br>Original art &copy; Wolter Group.<br>Card sound: &ldquo;card-slide&rdquo; by bapttx (Freesound, CC0).</p>
