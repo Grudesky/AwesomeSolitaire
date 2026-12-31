@@ -44,19 +44,28 @@ img { -webkit-user-drag: none; user-drag: none; }
 /* ===== PANELS (settings / stats / help / info) ===== */
 .panel { background: var(--i-menubg2) center / cover; }
 .panel::after { content: ""; position: absolute; inset: 0; background: var(--i-border) center / 100% 100% no-repeat; pointer-events: none; }
-.panel .stage { padding: calc(4vh + 14px + 42 * var(--u)) calc(22 * var(--u)) calc(30 * var(--u)); display: flex; flex-direction: column; align-items: center; }
+.panel .stage { top: calc(4vh + 90 * var(--u)); padding: calc(10 * var(--u)) calc(40 * var(--u)) calc(30 * var(--u)); display: flex; flex-direction: column; align-items: center; overflow-y: auto; touch-action: pan-y; }
 .panel .stage.scroll { overflow-y: auto; display: block; touch-action: pan-y; }
-/* back buttons sit on the screen itself (not in the scrolling content), top-left inside the frame, in every orientation */
-.back { position: absolute; left: calc(5.6vw + 8px); top: calc(4vh + 8px); width: calc(70 * var(--u)); height: calc(41 * var(--u)); z-index: 3; }
+.panel-header { position: absolute; z-index: 3; left: 50%; top: calc(4vh + 5 * var(--u)); transform: translateX(-50%);
+  width: calc(240 * var(--u)); height: calc(85 * var(--u)); display: flex; align-items: center;
+  border-bottom: 1px solid rgba(234, 255, 207, .45); }
+.back { flex: 0 0 calc(70 * var(--u)); width: calc(70 * var(--u)); height: calc(41 * var(--u)); margin-left: calc(-9 * var(--u)); }
 /* screen titles: the original's heavy caps, as text (Handbook, thickened to the art's weight) */
-.title { font-size: calc(var(--title-size, 52) * var(--u)); line-height: .78; font-weight: 500; text-transform: uppercase; color: rgb(233, 255, 204);
+.title { font-size: calc(46 * var(--u)); line-height: .78; font-weight: 500; text-transform: uppercase; color: rgb(233, 255, 204);
   -webkit-text-stroke: calc(var(--title-stroke, 1.6) * var(--u)) rgb(233, 255, 204); paint-order: stroke fill; letter-spacing: .015em;
-  margin: calc(4 * var(--u)) 0 calc(14 * var(--u)); text-align: center; white-space: nowrap; }
-#help .title { margin: calc(4 * var(--u)) 0 calc(14 * var(--u)); }
+  flex: 1; min-width: 0; margin: 0; text-align: center; white-space: nowrap; }
 .label { font-size: calc(var(--label-size, 19) * var(--u)); line-height: .8; font-weight: 500; color: rgb(206, 255, 139); margin: calc(8 * var(--u)) 0 calc(6 * var(--u)); text-align: center; }
 .opts { display: flex; gap: calc(6 * var(--u)); justify-content: center; }
-.opt { width: calc(88 * var(--u)); height: calc(94 * var(--u)); background-size: 100% 100%; }
+/* The options row extends 7 units beyond the regular content width. */
+#settings .stage { padding-right: calc(33 * var(--u)); }
+#settings .label { align-self: stretch; text-align: left; }
+#settings .opts { align-self: flex-start; width: calc(255 * var(--u)); justify-content: flex-start; gap: 0;
+  margin: calc(-12 * var(--u)) 0 calc(12 * var(--u)) calc(-8 * var(--u)); }
+.opt { position: relative; flex: 0 0 calc(85 * var(--u)); height: calc(106 * var(--u)); }
+.opt-art { position: absolute; left: 50%; top: 0; width: calc(99 * var(--u)); height: 100%; transform: translateX(-50%);
+  background-size: 100% 100%; background-repeat: no-repeat; pointer-events: none; }
 .note { font-size: calc(12 * var(--u)); text-align: center; opacity: .8; margin: calc(6 * var(--u)) 0; min-height: 1em; line-height: 1.35; }
+#mode-note:empty { min-height: 0; margin: calc(2 * var(--u)) 0; }
 .toggle { display: flex; align-items: center; gap: calc(8 * var(--u)); font-size: calc(15 * var(--u)); margin-top: calc(12 * var(--u)); margin-left: calc(10 * var(--u)); max-width: calc(100% - 20 * var(--u)); align-self: flex-start; }
 .toggle input { flex-shrink: 0; width: calc(20 * var(--u)); height: calc(20 * var(--u)); accent-color: #e6ffcc; margin: 0; }
 .wide { width: calc(165 * var(--u)); height: calc(48 * var(--u)); }
@@ -149,21 +158,10 @@ img { -webkit-user-drag: none; user-drag: none; }
 .baricon.txt { font-size: calc(16 * var(--u)); color: #eaffcf; padding: calc(6 * var(--u)) calc(4 * var(--u)); }
 #dailytag { position: absolute; left: 0; right: 0; bottom: calc(44 * var(--u)); text-align: center; font-size: calc(11 * var(--u)); color: #eaffcf; opacity: .75; z-index: 900; pointer-events: none; }
 .slot.hint { animation: hint .5s ease-in-out 2; }
-#settings .stage, #stats .stage { overflow-y: auto; touch-action: pan-y; }
-/* Keep scrolling content below the fixed back button, including after scrolling. */
-#settings .stage, #stats .stage, .panel .stage.scroll {
-  top: calc(4vh + 8px + 41 * var(--u));
-  padding-top: calc(6px + var(--u));
-}
 #score-wrap { width: calc(112 * var(--u)); }
-/* per-screen title sizes, matched to the original art's letter heights */
-#settings .title { --title-size: 46; }
-#stats .title, #help .title, #info .title { --title-size: 58.5; }
 .label { --label-size: 18; letter-spacing: -.01em; }
 .backup-row { display: flex; gap: calc(8 * var(--u)); margin-top: calc(10 * var(--u)); }
 .backup-row .txtbtn { width: calc(110 * var(--u)); height: calc(38 * var(--u)); font-size: calc(15 * var(--u)); }
-/* landscape: the menus stay a centred portrait column, the board gets its own wider layout */
-#app.land #info .stage { padding-top: calc(54 * var(--u)); }
 #stats .stage { padding-bottom: calc(44 * var(--u)); }
 /* panels: never squash their items to fit (image-only buttons would shrink to nothing), let them scroll instead */
 .panel .stage > * { flex-shrink: 0; }
@@ -197,4 +195,4 @@ img { -webkit-user-drag: none; user-drag: none; }
 .crop-btns { display: flex; gap: calc(10 * var(--u)); margin-bottom: calc(18 * var(--u)); }
 .crop-btns .txtbtn { width: calc(120 * var(--u)); height: calc(40 * var(--u)); font-size: calc(16 * var(--u)); }
 /* flavors past the original three fill a second row from the left, under Awesome */
-.opts.more-flavors { width: calc(276 * var(--u)); justify-content: flex-start; margin-top: calc(6 * var(--u)); }
+#settings .opts.more-flavors { margin-top: calc(-6 * var(--u)); }
