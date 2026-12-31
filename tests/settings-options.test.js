@@ -1,3 +1,4 @@
+// Test for the Settings screen's flavor and game mode pictures. Run with: node --test tests/settings-options.test.js
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,6 +11,7 @@ const end = source.indexOf('// fills in the Stats screen', start);
 assert.ok(start >= 0 && end > start);
 
 test('settings options render and update their selected artwork', () => {
+  // a stand-in for one option button; art.image is the picture it shows
   const option = dataset => {
     const art = {};
     return { dataset, art, querySelector: selector => selector === '.opt-art' ? art : null };
