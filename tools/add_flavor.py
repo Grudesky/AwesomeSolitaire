@@ -7,8 +7,8 @@ Writes:
   www/img/bg-<id>.jpg  the game background (shown filling the screen)
 For high-res mode, upscale the background into www/img/hd/ (see README: tools/upscale.py with x4plus.pth;
 for a soft photo, a light blur first and plain model output give cleaner gradients).
-Then add <id> to FLAVORS, COVER_BG, SHEET_OF and BACK_ART in www/game.js, add a button to Settings in www/index.html, and
-list the new high-res files in www/hdlist.js.
+Then add <id> to FLAVORS, COVER_BG, SHEET_OF and BACK_ART in www/game.js, add a button to Settings in www/index.html (copy
+one of the others), and list the new high-res files in www/hdlist.js.
 """
 import sys, pathlib
 from PIL import Image, ImageDraw, ImageFont, ImageOps

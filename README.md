@@ -102,8 +102,7 @@ git tag v1.3 && git push origin v1.3
 Needs Python with Playwright and Chrome (`pip install playwright`).
 
 ```sh
-node --test tests/verified-deals-hints.test.js # focused solver, hint and deal regressions
-node --test tests/backup-status.test.js tests/native-settings.test.js # Apple wrapper integration
+node --test tests/*.test.js                    # solver, hints, deals, Settings options, and what the Mac app relies on
 python tests/flows.py                          # scripted checks: screens, dialogs, deals, hints, auto-finish, wins, stats, saves, rotation
 python tests/fuzz.py 500 1 portrait 1 0        # random taps/drags/draws/undos/reloads vs an independent rules model
 python tests/fuzz.py 500 2 landscape 3 1       # args: actions seed portrait|landscape draw(1|3) deck-on-left(0|1)

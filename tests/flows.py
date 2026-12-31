@@ -383,7 +383,7 @@ async def t_reset_stats(b):
         squashed = []
         for scr in ['settings', 'stats', 'help', 'info']:
             await a.ev(f"__T.show('{scr}')"); await a.pg.wait_for_timeout(150)
-            squashed += await a.ev(f"[...document.querySelectorAll('#{scr} .stage button, #{scr} .stage .title, #{scr} .stage .label')].filter(e=>e.getBoundingClientRect().height < 10).map(e=>e.id||e.className)")
+            squashed += await a.ev(f"[...document.querySelectorAll('#{scr} .panel-header > *, #{scr} .stage button, #{scr} .stage .label')].filter(e=>e.getBoundingClientRect().height < 10).map(e=>e.id||e.className)")
         check('no buttons or titles squashed on any panel', not squashed, squashed)
         await a.ev("__T.show('stats')"); await a.pg.wait_for_timeout(150)
         await a.pg.locator('#reset-stats').scroll_into_view_if_needed(); await a.pg.click('#reset-stats'); await a.pg.wait_for_timeout(300)
@@ -400,12 +400,16 @@ async def t_first_launch_and_panels(b):
     await pg.reload(); await pg.wait_for_timeout(2200)
     check('a brand-new player starts on Draw 3', await pg.evaluate("__T.settings.mode === 3 && __T.S.mode === 3"))
     check('no Wolter logo on the start menu', await pg.evaluate("!document.querySelector('#menu img[src*=wolter]')"))
-    spots = []
+    spots = []   # per panel: where its back button is, whether a tap there reaches it, and the gap between it and the title's text
     for scr in ['settings', 'stats', 'help', 'info']:
         await pg.evaluate(f"__T.show('{scr}')"); await pg.wait_for_timeout(150)
-        r = await pg.evaluate(f"(()=>{{const e=document.querySelector('#{scr} .back'),r=e.getBoundingClientRect(),h=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return [Math.round(r.x),Math.round(r.y),h===e]}})()")
-        spots.append(r)
-    check('landscape: every panel has a tappable back button in the same top-left spot', all(sp[2] for sp in spots) and len({tuple(sp[:2]) for sp in spots}) == 1 and spots[0][0] < 100, spots)
+        spots.append(await pg.evaluate(f"""(() => {{
+          const stage = document.querySelector('#{scr} .stage'); stage.scrollTop = stage.scrollHeight;   // it has to stay put when scrolled
+          const back = document.querySelector('#{scr} .back'), r = back.getBoundingClientRect(), text = document.createRange(); text.selectNodeContents(document.querySelector('#{scr} .title'));
+          const t = text.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          return {{ at: [Math.round(r.x), Math.round(r.y)], tappable: hit === back, gap: Math.round(t.left - r.right), sameRow: t.top < r.bottom && t.bottom > r.top }}; }})()"""))
+    check('landscape: every panel has a tappable back button in the same spot, beside its title',
+          all(sp['tappable'] and sp['sameRow'] and sp['gap'] >= 0 and sp['at'] == spots[0]['at'] for sp in spots), spots)
     await pg.evaluate("__T.show('info')")
     href = await pg.evaluate("(document.querySelector('#info .credit a')||{}).href")
     check('Info credits dannyhand.us with a link', href == 'https://dannyhand.us/' and 'Coded by' in await pg.inner_text('#info .credit'), href)
